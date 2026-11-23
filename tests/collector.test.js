@@ -149,7 +149,7 @@ function createAdapters() {
 }
 
 test("runs enabled plan, airline, and date jobs sequentially in inactive tabs", async () => {
-  const storage = createStorage();
+  const storage = createStorage({ plans: [plans[0]] });
   const tabsApi = createTabsApi();
   let activeRequests = 0;
   let maxActiveRequests = 0;
@@ -193,6 +193,31 @@ test("runs enabled plan, airline, and date jobs sequentially in inactive tabs", 
   );
   assert.equal(Object.hasOwn(plans[0], "adultCount"), false);
   assert.equal(Object.hasOwn(plans[0], "cabin"), false);
+});
+
+test("manual collection includes disabled plans while scheduled collection excludes them", async () => {
+  const disabledPlan = {
+    ...plans[0],
+    enabled: false,
+    travelDates: ["2027-02-04"],
+    airlineCodes: ["CA"],
+  };
+  const storage = createStorage({ plans: [disabledPlan] });
+  const tabsApi = createTabsApi();
+  const collector = createCollector({ tabsApi, storage, adapters: createAdapters() });
+
+  const manualRun = await collector.startRun("manual");
+
+  assert.equal(manualRun.successCount, 1);
+  assert.deepEqual(manualRun.tasks.map(({ planId, airlineCode }) => ({ planId, airlineCode })), [{
+    planId: disabledPlan.id,
+    airlineCode: "CA",
+  }]);
+
+  const scheduledRun = await collector.startRun("scheduled", { planIds: [disabledPlan.id] });
+
+  assert.equal(scheduledRun.tasks.length, 0);
+  assert.equal(tabsApi.created.length, 1);
 });
 
 test("pauses for verification and resumes the same tab after the worker restarts", async () => {
@@ -249,7 +274,7 @@ test("pauses for verification and resumes the same tab after the worker restarts
 
 test("only accepts stable price results reported by the original verification tab and resumes once", async () => {
   const sessionArea = createSessionArea();
-  const storage = createStorage();
+  const storage = createStorage({ plans: [plans[0]] });
   const tabsApi = createTabsApi({
     async sendMessage(tabId, message) {
       return tabId === 1 ? verificationRequired(message) : collectionResult(message);
@@ -479,6 +504,82 @@ test("records adapter timeouts as failures and always removes the tab", async ()
   assert.equal(run.status, "failed");
   assert.match(run.tasks[0].error, /timed out/i);
   assert.deepEqual(tabsApi.removed, [1]);
+});
+
+test("retries only the selected failed task and preserves its original run", async () => {
+  const storage = createStorage();
+  const sourceRun = {
+    id: "failed-run",
+    trigger: "manual",
+    planIds: ["plan-1"],
+    startedAt: "2026-11-18T01:00:00.000Z",
+    updatedAt: "2026-11-18T01:01:00.000Z",
+    endedAt: "2026-11-18T01:01:00.000Z",
+    status: "partial",
+    successCount: 1,
+    failureCount: 1,
+    tasks: [
+      {
+        planId: "plan-1", travelDate: "2027-02-04", airlineCode: "CA",
+        status: "failed", error: "Airline page load timed out", observationCount: 0,
+      },
+      {
+        planId: "plan-1", travelDate: "2027-02-04", airlineCode: "CZ",
+        status: "complete", observationCount: 1,
+      },
+    ],
+  };
+  storage.runs.set(sourceRun.id, sourceRun);
+  const tabsApi = createTabsApi();
+  const collector = createCollector({
+    tabsApi,
+    storage,
+    adapters: createAdapters(),
+    now: () => new Date("2026-11-20T01:00:00.000Z"),
+  });
+
+  const retry = await collector.retryFailedTask(sourceRun.id, 0);
+
+  assert.equal(retry.status, "complete");
+  assert.deepEqual(retry.retryOf, { runId: sourceRun.id, taskIndex: 0 });
+  assert.deepEqual(retry.tasks.map(({ planId, travelDate, airlineCode, status }) => ({
+    planId, travelDate, airlineCode, status,
+  })), [{
+    planId: "plan-1", travelDate: "2027-02-04", airlineCode: "CA", status: "complete",
+  }]);
+  assert.deepEqual(tabsApi.created.map(({ url }) => url), ["https://airchina.test/2027-02-04"]);
+  assert.equal(storage.runs.get(sourceRun.id).tasks[0].status, "failed");
+});
+
+test("does not retry a task unless its source run is terminal and the task failed", async () => {
+  const storage = createStorage();
+  const sourceRun = {
+    id: "successful-run",
+    status: "complete",
+    startedAt: "2026-11-18T01:00:00.000Z",
+    successCount: 1,
+    failureCount: 0,
+    tasks: [{
+      planId: "plan-1", travelDate: "2027-02-04", airlineCode: "CA",
+      status: "complete", observationCount: 1,
+    }],
+  };
+  storage.runs.set(sourceRun.id, sourceRun);
+  const collector = createCollector({ tabsApi: createTabsApi(), storage, adapters: createAdapters() });
+
+  await assert.rejects(collector.retryFailedTask(sourceRun.id, 0), /失败任务/);
+  await assert.rejects(collector.retryFailedTask("missing-run", 0), /采集记录不存在/);
+  storage.runs.set("running-run", {
+    ...sourceRun,
+    id: "running-run",
+    status: "running",
+    tasks: [{
+      planId: "plan-1", travelDate: "2027-02-04", airlineCode: "CA",
+      status: "failed", error: "Airline page load timed out", observationCount: 0,
+    }],
+  });
+  await assert.rejects(collector.retryFailedTask("running-run", 0), /等待当前采集结束/);
+  assert.equal(storage.runs.size, 2);
 });
 
 test("rejects a second trigger while one run is active", async () => {

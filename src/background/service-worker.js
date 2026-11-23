@@ -61,6 +61,11 @@ async function handleMessage(message, sender) {
     }
     case "START_MANUAL_RUN":
       return collector.startRun("manual");
+    case "RETRY_FAILED_TASK":
+      if (sender?.url !== dashboardUrl) {
+        throw new Error("请从扩展的航班看板补采失败任务");
+      }
+      return collector.retryFailedTask(message.runId, message.taskIndex);
     case "OPEN_VERIFICATION_TAB":
       return collector.openVerificationTab(message.runId, message.taskIndex);
     case "RESUME_COLLECTION_RUN":

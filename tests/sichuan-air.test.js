@@ -300,3 +300,76 @@ test("川航报价跳转打开前台标签并确认到达指定日期的结果�
     ["SUBMIT_SICHUAN_AIR_SEARCH", true], ["CHECK_SICHUAN_AIR_RESULT", true],
   ]);
 });
+
+test("川航补采保留失败任务的原机场组合且只执行该任务", async () => {
+  const multiAirportPlan = normalizePlan({ ...plan, originCityId: "city-bjs", enabled: false });
+  const failedRun = {
+    id: "failed-sichuan-run",
+    trigger: "manual",
+    status: "failed",
+    startedAt: "2026-11-22T01:00:00.000Z",
+    endedAt: "2026-11-22T01:01:00.000Z",
+    successCount: 0,
+    failureCount: 1,
+    tasks: [{
+      planId: multiAirportPlan.id,
+      travelDate,
+      airlineCode: "3U",
+      airportRoute: "PKX-CGQ",
+      status: "failed",
+      error: "Airline page load timed out",
+      observationCount: 0,
+    }],
+  };
+  const runs = new Map([[failedRun.id, failedRun]]);
+  const observations = [];
+  let tab;
+  const messages = [];
+  const tabsApi = {
+    async create({ url }) {
+      tab = { id: 9, url, status: "complete" };
+      return { ...tab };
+    },
+    async get() { return { ...tab }; },
+    async sendMessage(_tabId, message) {
+      messages.push(message);
+      if (message.type === "SUBMIT_SICHUAN_AIR_SEARCH") {
+        const requested = new URL(message.searchUrl);
+        const route = `${requested.searchParams.get("flightTrackerFrom")}-${requested.searchParams.get("flightTrackerTo")}`.toLowerCase();
+        tab.url = `https://flights.sichuanair.com/3uair/ibe/ticket/${route}.html?ark-trace-id=retry`;
+        return { submitted: true };
+      }
+      return {
+        type: "COLLECTION_RESULT",
+        requestId: message.requestId,
+        airlineCode: "3U",
+        rows: [{ flightNo: "3U6225", listedFareCny: 1950, travelDate, sourceUrl: message.resultUrl }],
+      };
+    },
+    async remove() {},
+  };
+  const storage = {
+    async listPlans() { return [multiAirportPlan]; },
+    async listRuns() { return structuredClone([...runs.values()]); },
+    async saveRun(run) { runs.set(run.id, structuredClone(run)); },
+    async saveObservations(rows) { observations.push(...rows); },
+  };
+  const collector = createCollector({
+    tabsApi,
+    storage,
+    adapters: airlineAdapters,
+    timeoutMs: 100,
+    now: () => new Date("2026-11-23T01:00:00.000Z"),
+  });
+
+  const retry = await collector.retryFailedTask(failedRun.id, 0);
+
+  const request = messages.find(({ type }) => type === "GET_COLLECTION_REQUEST");
+  assert.equal(new URL(request.searchUrl).searchParams.get("flightTrackerFrom"), "PKX");
+  assert.equal(new URL(request.searchUrl).searchParams.get("flightTrackerTo"), "CGQ");
+  assert.equal(retry.tasks.length, 1);
+  assert.equal(retry.tasks[0].airportRoute, "PKX-CGQ");
+  assert.equal(retry.status, "complete");
+  assert.equal(observations.length, 1);
+  assert.equal(runs.get(failedRun.id).tasks[0].status, "failed");
+});

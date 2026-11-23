@@ -52,8 +52,8 @@
             v-if="!isPaused"
             type="primary"
             :loading="collecting"
-            :disabled="isRunning || !hasEnabledPlans"
-            title="立即采集所有已启用计划"
+            :disabled="isRunning || plans.length === 0"
+            title="立即采集全部查询计划"
             @click="collectNow"
           >{{ isRunning ? "采集中" : "立即采集" }}</el-button>
           <el-dropdown
@@ -115,7 +115,7 @@
       <PriceHistory :plans="plans" :plan-id="activePlanId" :observations="observations" :runs="runs" :schedule="collectionSchedule" />
     </main>
 
-    <el-drawer v-model="runsVisible" title="采集记录" size="min(480px, 100%)" append-to-body class="runs-drawer">
+    <el-drawer v-model="runsVisible" title="采集记录" size="min(960px, 100%)" append-to-body class="runs-drawer">
       <p v-if="runs.length" class="drawer-caption">最近 {{ Math.min(runs.length, 20) }} 次采集</p>
       <el-empty v-if="!runs.length" description="暂无采集记录" />
       <ul v-else class="dashboard-list run-list">
@@ -127,16 +127,42 @@
             </el-tag>
           </div>
           <p class="run-metadata">
-            {{ run.trigger === "manual" ? "手动" : "计划任务" }} · 成功 {{ run.successCount ?? 0 }} / 失败 {{ run.failureCount ?? 0 }}
+            {{ run.retryOf ? "补采" : run.trigger === "manual" ? "手动" : "计划任务" }} · 成功 {{ run.successCount ?? 0 }} / 失败 {{ run.failureCount ?? 0 }}
           </p>
           <details v-if="run.error || run.tasks?.length" class="run-details">
-            <summary>查看明细</summary>
-            <ul>
-              <li v-if="run.error" class="run-error">{{ run.error }}</li>
-              <li v-for="(task, index) in run.tasks ?? []" :key="index" :class="{ 'run-error': task.error }">
-                {{ taskDescription(task) }}<span v-if="task.error">：{{ task.error }}</span><span v-if="task.diagnostics && !task.error" class="muted-text">（{{ taskDiagnostics(task.diagnostics) }}）</span>
+            <summary>
+              <span>任务明细</span>
+              <span class="run-task-count">{{ run.tasks?.length ?? 0 }} 项</span>
+            </summary>
+            <p v-if="run.error" class="run-error">{{ run.error }}</p>
+            <ul v-if="run.tasks?.length" class="run-task-list">
+              <li v-for="(task, index) in run.tasks" :key="index" class="run-task" :data-status="task.status">
+                <div class="run-task-heading">
+                  <strong class="run-task-route">{{ taskRouteLabel(task) }}</strong>
+                  <el-tag :type="runStatusType(task.status)" effect="plain" size="small">
+                    {{ runStatusLabel(task.status) }}
+                  </el-tag>
+                </div>
+                <div class="run-task-context">
+                  <span class="run-task-airline">{{ AIRLINE_NAMES[task.airlineCode] ?? task.airlineCode }}</span>
+                  <code v-if="task.airportRoute" class="run-task-airports">{{ task.airportRoute }}</code>
+                  <time class="run-task-date">{{ task.travelDate }}</time>
+                </div>
+                <p v-if="task.error" class="run-task-error">{{ task.error }}</p>
+                <p v-if="task.diagnostics" class="run-task-diagnostics">{{ taskDiagnostics(task.diagnostics) }}</p>
+                <div v-if="task.status === 'failed'" class="run-task-actions">
+                  <el-button
+                    type="danger"
+                    plain
+                    size="small"
+                    :loading="retryingTaskKey === taskRetryKey(run.id, index)"
+                    :disabled="isRunning || isPaused || collecting || Boolean(retryingTaskKey && retryingTaskKey !== taskRetryKey(run.id, index))"
+                    @click="retryFailedTask(run, index)"
+                  >补采</el-button>
+                </div>
               </li>
             </ul>
+            <span v-else-if="run.error" class="muted-text">无任务明细</span>
           </details>
           <span v-else class="muted-text">无明细</span>
         </li>
@@ -207,6 +233,7 @@ const savingPlan = ref(false);
 const editorVisible = ref(false);
 const editingPlan = ref(null);
 const runsVisible = ref(false);
+const retryingTaskKey = ref("");
 const restoreVisible = ref(false);
 const exportingBackup = ref(false);
 let statusTimer;
@@ -437,6 +464,7 @@ function runStatusType(status) {
   return {
     running: "warning",
     paused: "warning",
+    "awaiting-manual": "warning",
     complete: "success",
     completed: "success",
     partial: "warning",
@@ -444,11 +472,13 @@ function runStatusType(status) {
   }[status] ?? "info";
 }
 
-function taskDescription(task) {
+function taskRouteLabel(task) {
   const plan = plans.value.find((item) => item.id === task.planId);
-  const route = plan ? getRouteLabel(plan) : task.planId;
-  const airports = task.airportRoute ? ` (${task.airportRoute})` : "";
-  return `${route}${airports} · ${task.travelDate} · ${AIRLINE_NAMES[task.airlineCode] ?? task.airlineCode} · ${runStatusLabel(task.status)}`;
+  return plan ? getRouteLabel(plan) : task.planId;
+}
+
+function taskRetryKey(runId, taskIndex) {
+  return `${runId}:${taskIndex}`;
 }
 
 function taskDiagnostics(diagnostics) {
@@ -465,6 +495,30 @@ function taskDiagnostics(diagnostics) {
     details.push(`点击 ${diagnostics.noticeClickCount} 次`);
   }
   return details.join("，");
+}
+
+async function retryFailedTask(run, taskIndex) {
+  if (retryingTaskKey.value || isRunning.value || isPaused.value) return;
+  const task = run.tasks?.[taskIndex];
+  if (task?.status !== "failed") return;
+
+  retryingTaskKey.value = taskRetryKey(run.id, taskIndex);
+  try {
+    const retry = await request("RETRY_FAILED_TASK", { runId: run.id, taskIndex });
+    await loadData();
+    if (retry.status === "complete") {
+      ElMessage.success("补采成功");
+    } else if (retry.status === "paused") {
+      ElMessage.warning("补采等待人工验证，请按页面提示继续");
+    } else {
+      const failure = retry.tasks?.find(({ status }) => status === "failed")?.error;
+      ElMessage.error(failure ? `补采失败：${failure}` : "补采未能获取报价");
+    }
+  } catch (error) {
+    ElMessage.error(`补采失败：${error.message}`);
+  } finally {
+    retryingTaskKey.value = "";
+  }
 }
 
 onMounted(() => {

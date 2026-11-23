@@ -436,8 +436,8 @@ export function createCollector({
     const savedPlans = await storage.listPlans();
     const plans = checkpoint
       ? checkpoint.plans.filter(({ id }) => savedPlans.some((plan) => plan.id === id))
-      : savedPlans.filter((plan) => plan.enabled && (!run.planIds || run.planIds.includes(plan.id)));
-    if (!checkpoint) {
+      : savedPlans.filter((plan) => (run.retryOf || run.trigger === "manual" || plan.enabled) && (!run.planIds || run.planIds.includes(plan.id)));
+    if (!checkpoint && !run.retryOf) {
       run.tasks = plans.flatMap((plan) =>
         plan.travelDates.flatMap((travelDate) =>
           plan.airlineCodes.flatMap((airlineCode) => {
@@ -611,6 +611,53 @@ export function createCollector({
           successCount: 0,
           failureCount: 0,
           tasks: [],
+        });
+      });
+    },
+
+    retryFailedTask(runId, taskIndex) {
+      return withRunLock(async () => {
+        if (await findPausedRun()) {
+          throw collectionError("有任务正在等待人工验证，请继续采集或跳过本项", "RUN_ALREADY_ACTIVE");
+        }
+
+        const sourceRun = (await storage.listRuns()).find(({ id }) => id === runId);
+        if (!sourceRun) throw new Error("采集记录不存在，无法补采");
+        if (["running", "paused"].includes(sourceRun.status)) {
+          throw collectionError("请等待当前采集结束后再补采", "RUN_ALREADY_ACTIVE");
+        }
+        const sourceTask = Number.isInteger(taskIndex) ? sourceRun.tasks?.[taskIndex] : null;
+        if (sourceTask?.status !== "failed") throw new Error("仅支持补采失败任务");
+
+        const plan = (await storage.listPlans()).find(({ id }) => id === sourceTask.planId);
+        if (!plan) throw new Error("查询计划已删除，本项无法补采");
+        const adapter = adapters[sourceTask.airlineCode];
+        if (!adapter?.buildSearchUrl) throw new Error(`No collector is available for ${sourceTask.airlineCode}`);
+        if (sourceTask.airlineCode === "3U") {
+          const routes = adapter.buildSearchRoutes?.({ plan }) ?? [];
+          if (!sourceTask.airportRoute || !routes.includes(sourceTask.airportRoute)) {
+            throw new Error("失败任务的机场组合已不在当前查询计划中，无法补采");
+          }
+        }
+
+        const startedAt = currentTimestamp();
+        const task = { ...sourceTask, status: "pending", observationCount: 0 };
+        delete task.error;
+        delete task.diagnostics;
+        delete task.startedAt;
+        delete task.endedAt;
+
+        return runAndRecord({
+          id: createId(),
+          trigger: "manual",
+          retryOf: { runId, taskIndex },
+          planIds: [sourceTask.planId],
+          startedAt,
+          updatedAt: startedAt,
+          status: "running",
+          successCount: 0,
+          failureCount: 0,
+          tasks: [task],
         });
       });
     },
