@@ -4,12 +4,29 @@
       <h2 id="quotes-title">航班报价</h2>
       <div class="quote-heading-meta">
         <p class="section-subtitle">{{ rows.length }} 条报价 · 未含税费</p>
-        <el-tooltip content="导出当前筛选结果为 CSV" placement="top" :show-after="250">
+        <div class="quote-date-filter">
+          <span>采集日期</span>
+          <el-select
+            :model-value="view.captureDate"
+            size="small"
+            aria-label="按采集日期筛选航班报价"
+            @change="selectCaptureDate"
+          >
+            <el-option
+              v-for="date in view.captureDates"
+              :key="date"
+              :label="date === view.today ? `今天 · ${date}` : date"
+              :value="date"
+            />
+            <el-option label="全部日期" value="all" />
+          </el-select>
+        </div>
+        <el-tooltip content="导出各采集日期的报价（CSV）" placement="top" :show-after="250">
           <button
             type="button"
             class="data-ghost-button quote-export-button"
-            aria-label="导出当前筛选结果为 CSV"
-            :disabled="!rows.length"
+            aria-label="导出各采集日期的报价（CSV）"
+            :disabled="!view.exportRows.length"
             @click="exportQuotes"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -28,7 +45,7 @@
         <li v-for="row in highlightedRows" :key="row.id"><strong>{{ row.flightNo }}</strong> · {{ row.travelDate.slice(5) }} 出发</li>
       </ul>
     </div>
-    <el-empty v-if="!rows.length" description="当前筛选条件下没有航班报价" :image-size="85" />
+    <el-empty v-if="!rows.length" :description="emptyDescription" :image-size="85" />
     <div v-else ref="tableScroll" class="quote-table-scroll" tabindex="0" role="region" aria-label="航班报价表格">
       <table class="observation-table" aria-labelledby="quotes-title">
         <thead>
@@ -100,29 +117,44 @@
 import { computed, ref } from "vue";
 import { ElMessage } from "element-plus";
 import { buildQuoteSearchUrl } from "../../collectors/airline-config.js";
-import { sortPriceHistoryRows } from "../../shared/chart-model.js";
 import { downloadData, formatQuoteCsv, getQuoteCsvFilename } from "../data-download.js";
-import { airlineColor, formatDuration, formatFare, formatStopover } from "../dashboard-model.js";
+import { airlineColor, formatDuration, formatFare, formatStopover, getQuoteTableView } from "../dashboard-model.js";
 
 const props = defineProps({
   observations: { type: Array, required: true },
   lowestPrice: { type: Number, default: null },
   selection: { type: Object, default: null },
 });
-defineEmits(["clear-selection"]);
+const emit = defineEmits(["clear-selection"]);
 
 const priceOrder = ref(null);
+const captureDate = ref("today");
 const openingQuoteId = ref(null);
 const tableScroll = ref(null);
 const formQuoteMessages = { GJ: "OPEN_LOONG_AIR_QUOTE", "3U": "OPEN_SICHUAN_AIR_QUOTE" };
 const highlightedIds = computed(() => new Set(props.selection?.observationIds));
-const rows = computed(() => sortPriceHistoryRows(props.observations, priceOrder.value).map((observation) => ({
+const view = computed(() => getQuoteTableView(props.observations, {
+  captureDate: props.selection ? props.selection.captureDate ?? "all" : captureDate.value,
+  priceOrder: priceOrder.value,
+}));
+const rows = computed(() => view.value.visibleRows.map((observation) => ({
   ...observation, searchUrl: buildQuoteSearchUrl(observation),
 })));
 const highlightedRows = computed(() => rows.value.filter((row) => highlightedIds.value.has(row.id)));
+const emptyDescription = computed(() => {
+  if (!view.value.exportRows.length) return "当前筛选条件下没有航班报价";
+  return view.value.captureDate === view.value.today
+    ? "今天暂无报价，可切换采集日期查看历史报价"
+    : "所选采集日期暂无报价";
+});
+
+function selectCaptureDate(date) {
+  captureDate.value = date === view.value.today ? "today" : date;
+  emit("clear-selection");
+}
 
 function exportQuotes() {
-  const exportRows = rows.value;
+  const { exportRows } = view.value;
   if (!exportRows.length) return;
 
   try {

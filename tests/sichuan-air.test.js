@@ -371,5 +371,6 @@ test("川航补采保留失败任务的原机场组合且只执行该任务", as
   assert.equal(retry.tasks[0].airportRoute, "PKX-CGQ");
   assert.equal(retry.status, "complete");
   assert.equal(observations.length, 1);
-  assert.equal(runs.get(failedRun.id).tasks[0].status, "failed");
+  assert.equal(runs.size, 1);
+  assert.deepEqual(runs.get(failedRun.id), retry);
 });

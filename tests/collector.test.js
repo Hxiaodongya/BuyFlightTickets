@@ -506,11 +506,11 @@ test("records adapter timeouts as failures and always removes the tab", async ()
   assert.deepEqual(tabsApi.removed, [1]);
 });
 
-test("retries only the selected failed task and preserves its original run", async () => {
-  const storage = createStorage();
+test("repairs only the selected failed task in its original run, even for a disabled plan", async () => {
+  const storage = createStorage({ plans: [{ ...plans[0], enabled: false }] });
   const sourceRun = {
     id: "failed-run",
-    trigger: "manual",
+    trigger: "scheduled",
     planIds: ["plan-1"],
     startedAt: "2026-11-18T01:00:00.000Z",
     updatedAt: "2026-11-18T01:01:00.000Z",
@@ -535,20 +535,73 @@ test("retries only the selected failed task and preserves its original run", asy
     tabsApi,
     storage,
     adapters: createAdapters(),
-    now: () => new Date("2026-11-20T01:00:00.000Z"),
+    now: () => new Date(2026, 10, 20, 9),
   });
 
   const retry = await collector.retryFailedTask(sourceRun.id, 0);
 
+  assert.equal(retry.id, sourceRun.id);
+  assert.equal(retry.startedAt, sourceRun.startedAt);
+  assert.equal(retry.trigger, "scheduled");
   assert.equal(retry.status, "complete");
-  assert.deepEqual(retry.retryOf, { runId: sourceRun.id, taskIndex: 0 });
-  assert.deepEqual(retry.tasks.map(({ planId, travelDate, airlineCode, status }) => ({
-    planId, travelDate, airlineCode, status,
-  })), [{
-    planId: "plan-1", travelDate: "2027-02-04", airlineCode: "CA", status: "complete",
-  }]);
+  assert.equal(retry.successCount, 2);
+  assert.equal(retry.failureCount, 0);
+  assert.equal(retry.tasks[0].status, "complete");
+  assert.equal(retry.tasks[0].error, undefined);
+  assert.deepEqual(retry.tasks[1], sourceRun.tasks[1]);
   assert.deepEqual(tabsApi.created.map(({ url }) => url), ["https://airchina.test/2027-02-04"]);
-  assert.equal(storage.runs.get(sourceRun.id).tasks[0].status, "failed");
+  assert.equal(tabsApi.sentMessages[0].trigger, "manual");
+  assert.equal([...storage.observations.values()][0].captureDate, "2026-11-20");
+  assert.deepEqual(await storage.listRuns(), [retry]);
+});
+
+test("bulk retry keeps other records intact and continues remaining failed tasks after verification", async () => {
+  const storage = createStorage({ plans: [plans[0]] });
+  const sessionArea = createSessionArea();
+  let phase = "collect";
+  const tabsApi = createTabsApi({
+    sendMessage(_tabId, message) {
+      const result = collectionResult(message);
+      if (phase === "collect") {
+        return message.airlineCode === "CA" && message.travelDate === "2027-02-04"
+          ? result : { ...result, error: "Airline page load timed out" };
+      }
+      if (message.travelDate === "2027-02-04") return { ...result, error: "Airline response timed out" };
+      if (phase === "retry" && message.airlineCode === "CA") return verificationRequired(message);
+      return result;
+    },
+  });
+  const options = { tabsApi, storage, sessionArea, adapters: createAdapters(), now: () => new Date(2026, 10, 18, 9) };
+  const collector = createCollector(options);
+  const newerRun = { id: "newer-run", status: "complete", startedAt: "2026-11-21T01:00:00.000Z", tasks: [] };
+  storage.runs.set(newerRun.id, newerRun);
+  const sourceRun = await collector.startRun("scheduled");
+
+  phase = "retry";
+  const paused = await collector.retryFailedTasks(sourceRun.id);
+
+  assert.equal(paused.id, sourceRun.id);
+  assert.equal(paused.status, "paused");
+  assert.equal(paused.manualVerification.taskIndex, 2);
+  assert.equal(paused.failureCount, 2);
+  assert.notEqual(tabsApi.sentMessages.at(-1).requestId, `${sourceRun.id}:2`);
+  await assert.rejects(collector.retryFailedTasks(sourceRun.id), /等待人工验证/);
+
+  phase = "resume";
+  const newWorker = createCollector(options);
+  assert.equal((await newWorker.getStatus()).id, sourceRun.id);
+  const updated = await newWorker.resumeRun(sourceRun.id, 2);
+
+  assert.equal(updated.status, "partial");
+  assert.equal(updated.successCount, 3);
+  assert.equal(updated.failureCount, 1);
+  assert.deepEqual(updated.tasks.map(({ status }) => status), ["complete", "failed", "complete", "complete"]);
+  assert.deepEqual(updated.tasks[0], sourceRun.tasks[0]);
+  assert.equal(updated.tasks[1].error, "Airline response timed out");
+  assert.deepEqual(tabsApi.sentMessages.slice(4).map(({ airlineCode, travelDate }) => [airlineCode, travelDate]), [
+    ["CZ", "2027-02-04"], ["CA", "2027-02-05"], ["CA", "2027-02-05"], ["CZ", "2027-02-05"],
+  ]);
+  assert.deepEqual(await storage.listRuns(), [newerRun, updated]);
 });
 
 test("does not retry a task unless its source run is terminal and the task failed", async () => {
@@ -568,6 +621,7 @@ test("does not retry a task unless its source run is terminal and the task faile
   const collector = createCollector({ tabsApi: createTabsApi(), storage, adapters: createAdapters() });
 
   await assert.rejects(collector.retryFailedTask(sourceRun.id, 0), /失败任务/);
+  await assert.rejects(collector.retryFailedTasks(sourceRun.id), /失败任务/);
   await assert.rejects(collector.retryFailedTask("missing-run", 0), /采集记录不存在/);
   storage.runs.set("running-run", {
     ...sourceRun,

@@ -284,7 +284,7 @@ export function createCollector({
     });
   }
 
-  async function pauseForVerification(run, task, tabId, plans, request, message) {
+  async function pauseForVerification(run, task, tabId, plans, request, { message, retryTaskIndexes } = {}) {
     if (!sessionArea) throw new Error("无法在当前 Chrome 会话中保存待验证任务");
 
     const taskIndex = run.tasks.indexOf(task);
@@ -297,7 +297,9 @@ export function createCollector({
     };
     const { requestId, airlineCode, searchUrl, resultUrl, travelDate } = request;
     const watch = { requestId, airlineCode, searchUrl, ...(resultUrl ? { resultUrl, travelDate } : {}) };
-    await sessionArea.set({ [VERIFICATION_KEY]: { runId: run.id, taskIndex, tabId, plans, watch } });
+    const checkpoint = { runId: run.id, taskIndex, tabId, plans, watch };
+    if (retryTaskIndexes) checkpoint.retryTaskIndexes = retryTaskIndexes;
+    await sessionArea.set({ [VERIFICATION_KEY]: checkpoint });
     try {
       await storage.saveRun(pausedRun);
     } catch (error) {
@@ -341,7 +343,7 @@ export function createCollector({
     task.observationCount = observations.length;
   }
 
-  async function collectJob(run, task, plans, retainedTabId, verifiedResult) {
+  async function collectJob(run, task, { plans, retainedTabId, verifiedResult, retryTaskIndexes }) {
     let tabId = retainedTabId;
     let keepTab = false;
     try {
@@ -356,6 +358,12 @@ export function createCollector({
       const adapter = adapters[task.airlineCode];
       if (!adapter?.buildSearchUrl) {
         throw new Error(`No collector is available for ${task.airlineCode}`);
+      }
+      if (retryTaskIndexes && task.airlineCode === "3U") {
+        const routes = adapter.buildSearchRoutes?.({ plan }) ?? [];
+        if (!routes.includes(task.airportRoute)) {
+          throw new Error("失败任务的机场组合已不在当前查询计划中，无法补采");
+        }
       }
       const travelPlan = {
         ...plan,
@@ -375,7 +383,7 @@ export function createCollector({
       if (tabId == null) {
         throw new Error("Chrome did not create an airline tab");
       }
-      const requestId = `${run.id}:${run.tasks.indexOf(task)}`;
+      const requestId = retryTaskIndexes ? createId() : `${run.id}:${run.tasks.indexOf(task)}`;
       const request = {
         type: "GET_COLLECTION_REQUEST",
         requestId,
@@ -383,7 +391,7 @@ export function createCollector({
         plan: travelPlan,
         travelDate: task.travelDate,
         searchUrl,
-        trigger: run.trigger,
+        trigger: retryTaskIndexes ? "manual" : run.trigger,
       };
       if (task.airlineCode === "3U") request.resultUrl = buildSichuanAirResultUrl(searchUrl);
       let response;
@@ -396,7 +404,9 @@ export function createCollector({
       } catch (error) {
         if (retainedTabId == null) throw error;
         await getRetainedTab(tabId);
-        await pauseForVerification(run, task, tabId, plans, request, "暂时无法读取原标签页，请确认已返回本次航班列表。");
+        await pauseForVerification(run, task, tabId, plans, request, {
+          message: "暂时无法读取原标签页，请确认已返回本次航班列表。", retryTaskIndexes,
+        });
         keepTab = true;
         return;
       }
@@ -410,7 +420,7 @@ export function createCollector({
       }
 
       if (needsVerification) {
-        await pauseForVerification(run, task, tabId, plans, request);
+        await pauseForVerification(run, task, tabId, plans, request, { retryTaskIndexes });
         keepTab = true;
         return;
       }
@@ -424,7 +434,7 @@ export function createCollector({
         task.airlineCode,
         request.resultUrl ? response.rows?.filter((row) => row?.travelDate === task.travelDate) : response.rows,
         currentTimestamp(),
-        run.trigger,
+        request.trigger,
       );
       await storeCollectedObservations(task, observations);
     } finally {
@@ -432,12 +442,15 @@ export function createCollector({
     }
   }
 
-  async function executeRun(run, checkpoint, { skipPausedTask = false, verifiedResult } = {}) {
+  async function executeRun(run, checkpoint, {
+    skipPausedTask = false, verifiedResult, retryTaskIndexes = checkpoint?.retryTaskIndexes,
+  } = {}) {
     const savedPlans = await storage.listPlans();
+    const planIds = retryTaskIndexes?.map((taskIndex) => run.tasks[taskIndex].planId) ?? run.planIds;
     const plans = checkpoint
       ? checkpoint.plans.filter(({ id }) => savedPlans.some((plan) => plan.id === id))
-      : savedPlans.filter((plan) => (run.retryOf || run.trigger === "manual" || plan.enabled) && (!run.planIds || run.planIds.includes(plan.id)));
-    if (!checkpoint && !run.retryOf) {
+      : savedPlans.filter((plan) => (retryTaskIndexes || run.trigger === "manual" || plan.enabled) && (!planIds || planIds.includes(plan.id)));
+    if (!checkpoint && !retryTaskIndexes) {
       run.tasks = plans.flatMap((plan) =>
         plan.travelDates.flatMap((travelDate) =>
           plan.airlineCodes.flatMap((airlineCode) => {
@@ -451,8 +464,17 @@ export function createCollector({
     }
 
     for (const [taskIndex, task] of run.tasks.entries()) {
+      if (retryTaskIndexes && (!retryTaskIndexes.includes(taskIndex) || taskIndex < (checkpoint?.taskIndex ?? 0))) continue;
       const isPausedTask = checkpoint?.taskIndex === taskIndex;
-      if (!isPausedTask && task.status !== "pending") continue;
+      if (!isPausedTask && task.status !== (retryTaskIndexes ? "failed" : "pending")) continue;
+      if (task.status === "failed") {
+        run.failureCount -= 1;
+        task.observationCount = 0;
+        delete task.error;
+        delete task.diagnostics;
+        delete task.startedAt;
+        delete task.endedAt;
+      }
 
       run.status = "running";
       delete run.manualVerification;
@@ -467,7 +489,9 @@ export function createCollector({
           await closeTab(retainedTabId);
           throw new Error("已跳过需要人工验证的任务，未保存价格");
         }
-        await collectJob(run, task, plans, retainedTabId, isPausedTask ? verifiedResult : undefined);
+        await collectJob(run, task, {
+          plans, retainedTabId, retryTaskIndexes, verifiedResult: isPausedTask ? verifiedResult : undefined,
+        });
         if (run.status === "paused") return;
 
         task.status = "complete";
@@ -485,8 +509,9 @@ export function createCollector({
 
     run.endedAt = currentTimestamp();
     run.updatedAt = run.endedAt;
+    if (retryTaskIndexes && run.successCount === run.tasks.length) delete run.error;
     run.status =
-      run.failureCount === 0
+      run.failureCount === 0 && !run.error
         ? "complete"
         : run.successCount > 0
           ? "partial"
@@ -494,19 +519,26 @@ export function createCollector({
     await storage.saveRun(run);
   }
 
-  async function runAndRecord(run, checkpoint, verificationAction) {
+  async function runAndRecord(run, checkpoint, options) {
     activeRun = run;
     try {
-      await executeRun(run, checkpoint, verificationAction);
+      await executeRun(run, checkpoint, options);
       lastRun = structuredClone(run);
       return structuredClone(lastRun);
     } catch (error) {
       if (checkpoint) await closeTab(checkpoint.tabId);
       delete run.manualVerification;
-      run.status = "failed";
       run.error = asErrorMessage(error);
       run.endedAt = currentTimestamp();
       run.updatedAt = run.endedAt;
+      for (const task of run.tasks) {
+        if (task.status !== "running" && task.status !== "awaiting-manual") continue;
+        task.status = "failed";
+        task.error = run.error;
+        task.endedAt = run.endedAt;
+        run.failureCount += 1;
+      }
+      run.status = run.successCount > 0 ? "partial" : "failed";
       try {
         await storage.saveRun(run);
       } catch {}
@@ -569,12 +601,34 @@ export function createCollector({
         task.airlineCode,
         rows,
         currentTimestamp(),
-        run.trigger,
+        checkpoint.retryTaskIndexes ? "manual" : run.trigger,
       );
       if (!observations.length) return { accepted: false, retry: true };
 
       await runAndRecord(run, checkpoint, { verifiedResult: { observations, diagnostics: message.diagnostics } });
       return { accepted: true };
+    });
+  }
+
+  function retryRun(runId, { taskIndex, all = false }) {
+    return withRunLock(async () => {
+      if (await findPausedRun()) {
+        throw collectionError("有任务正在等待人工验证，请继续采集或跳过本项", "RUN_ALREADY_ACTIVE");
+      }
+
+      const run = (await storage.listRuns()).find(({ id }) => id === runId);
+      if (!run) throw new Error("采集记录不存在，无法补采");
+      if (["running", "paused"].includes(run.status)) {
+        throw collectionError("请等待当前采集结束后再补采", "RUN_ALREADY_ACTIVE");
+      }
+
+      const failedTaskIndexes = run.tasks?.flatMap((task, index) => task.status === "failed" ? [index] : []) ?? [];
+      const retryTaskIndexes = all ? failedTaskIndexes : failedTaskIndexes.filter((index) => index === taskIndex);
+      if (!retryTaskIndexes.length) throw new Error("仅支持补采失败任务");
+
+      run.successCount = run.tasks.filter(({ status }) => status === "complete" || status === "completed").length;
+      run.failureCount = failedTaskIndexes.length;
+      return runAndRecord(run, undefined, { retryTaskIndexes });
     });
   }
 
@@ -615,52 +669,8 @@ export function createCollector({
       });
     },
 
-    retryFailedTask(runId, taskIndex) {
-      return withRunLock(async () => {
-        if (await findPausedRun()) {
-          throw collectionError("有任务正在等待人工验证，请继续采集或跳过本项", "RUN_ALREADY_ACTIVE");
-        }
-
-        const sourceRun = (await storage.listRuns()).find(({ id }) => id === runId);
-        if (!sourceRun) throw new Error("采集记录不存在，无法补采");
-        if (["running", "paused"].includes(sourceRun.status)) {
-          throw collectionError("请等待当前采集结束后再补采", "RUN_ALREADY_ACTIVE");
-        }
-        const sourceTask = Number.isInteger(taskIndex) ? sourceRun.tasks?.[taskIndex] : null;
-        if (sourceTask?.status !== "failed") throw new Error("仅支持补采失败任务");
-
-        const plan = (await storage.listPlans()).find(({ id }) => id === sourceTask.planId);
-        if (!plan) throw new Error("查询计划已删除，本项无法补采");
-        const adapter = adapters[sourceTask.airlineCode];
-        if (!adapter?.buildSearchUrl) throw new Error(`No collector is available for ${sourceTask.airlineCode}`);
-        if (sourceTask.airlineCode === "3U") {
-          const routes = adapter.buildSearchRoutes?.({ plan }) ?? [];
-          if (!sourceTask.airportRoute || !routes.includes(sourceTask.airportRoute)) {
-            throw new Error("失败任务的机场组合已不在当前查询计划中，无法补采");
-          }
-        }
-
-        const startedAt = currentTimestamp();
-        const task = { ...sourceTask, status: "pending", observationCount: 0 };
-        delete task.error;
-        delete task.diagnostics;
-        delete task.startedAt;
-        delete task.endedAt;
-
-        return runAndRecord({
-          id: createId(),
-          trigger: "manual",
-          retryOf: { runId, taskIndex },
-          planIds: [sourceTask.planId],
-          startedAt,
-          updatedAt: startedAt,
-          status: "running",
-          successCount: 0,
-          failureCount: 0,
-          tasks: [task],
-        });
-      });
-    },
+    retryFailedTask: (runId, taskIndex) => retryRun(runId, { taskIndex }),
+    retryFailedTasks: (runId) => retryRun(runId, { all: true }),
 
     openVerificationTab: (runId, taskIndex) => actOnVerification(runId, taskIndex, "open"),
     resumeRun: (runId, taskIndex) => actOnVerification(runId, taskIndex, "resume"),
@@ -679,6 +689,8 @@ export function createCollector({
       if (activeRun) {
         return structuredClone(activeRun);
       }
+      const paused = await findPausedRun();
+      if (paused) return paused.run;
       if (lastRun) {
         return structuredClone(lastRun);
       }

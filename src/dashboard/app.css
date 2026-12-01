@@ -207,6 +207,9 @@ button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible { outline: 2
 .section-subtitle, .muted-text { margin: 4px 0 0; color: var(--tracker-muted); font-size: 12px; }
 .quote-heading-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 8px; }
 .quote-heading-meta .section-subtitle { margin: 0; font-variant-numeric: tabular-nums; }
+.quotes-section .section-heading { flex-wrap: wrap; }
+.quote-date-filter { display: flex; align-items: center; gap: 6px; color: var(--tracker-muted); font-size: 12px; white-space: nowrap; }
+.quote-date-filter .el-select { width: 146px; }
 .quote-export-button { width: 32px; height: 32px; border-color: transparent; }
 .quote-export-button svg { width: 17px; height: 17px; }
 .chart-heading { display: flex; align-items: center; gap: 9px; }
@@ -379,6 +382,7 @@ button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible { outline: 2
 .run-list > .dashboard-list-item { padding: 14px 16px; border: 1px solid var(--tracker-line); border-radius: 12px; background: #fff; font-size: 13px; }
 .run-list > .dashboard-list-item + .dashboard-list-item { border-top: 1px solid var(--tracker-line); }
 .run-list .dashboard-list-heading { font-size: 14px; }
+.run-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .run-metadata { margin: 7px 0 3px; }
 .run-details { margin-top: 10px; }
 .run-details summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #365278; cursor: pointer; font-weight: 650; }

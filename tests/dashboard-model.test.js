@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { findNextCollection, getQuoteSummary } from "../src/dashboard/dashboard-model.js";
+import { findNextCollection, getQuoteSummary, getQuoteTableView } from "../src/dashboard/dashboard-model.js";
+import { formatQuoteCsv } from "../src/dashboard/data-download.js";
 
 const origin = {
   planId: "hgh-cgq",
@@ -30,6 +31,30 @@ test("leaves the historical price and latest range absent when no quotes match",
   assert.deepEqual(getQuoteSummary([]), {
     lowest: null, lowestIds: [], latestRange: null, flightCount: 0, quoteCount: 0,
   });
+});
+
+test("shows today's collection date by default and exports earlier quotes in the selected sort order", () => {
+  const older = { ...origin, id: "older", listedFareCny: 1400 };
+  const today = { ...origin, id: "today", captureDate: "2026-11-20", listedFareCny: 1900 };
+  const now = new Date(2026, 10, 20, 0, 15);
+  const view = getQuoteTableView([today, older], { now, priceOrder: "ascending" });
+
+  assert.equal(view.captureDate, "2026-11-20");
+  assert.deepEqual(view.captureDates, ["2026-11-20", "2026-11-19"]);
+  assert.deepEqual(view.visibleRows, [today]);
+  assert.deepEqual(view.exportRows, [older, today]);
+});
+
+test("keeps earlier quotes selectable and downloadable before today's first collection", () => {
+  const older = { ...origin, id: "older", listedFareCny: 1400 };
+  const now = new Date(2026, 10, 20);
+  const view = getQuoteTableView([older], { now });
+
+  assert.deepEqual(view.visibleRows, []);
+  assert.deepEqual(view.exportRows, [older]);
+  assert.match(formatQuoteCsv(view.exportRows), /2026-11-19,1400/);
+  assert.deepEqual(getQuoteTableView([older], { now, captureDate: "2026-11-19" }).visibleRows, [older]);
+  assert.deepEqual(getQuoteTableView([older], { now, captureDate: "all" }).visibleRows, [older]);
 });
 
 test("shows the next registered alarm only for eligible plans in the selected route", () => {

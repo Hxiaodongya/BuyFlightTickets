@@ -52,7 +52,7 @@
             v-if="!isPaused"
             type="primary"
             :loading="collecting"
-            :disabled="isRunning || plans.length === 0"
+            :disabled="collectionBusy || plans.length === 0"
             title="立即采集全部查询计划"
             @click="collectNow"
           >{{ isRunning ? "采集中" : "立即采集" }}</el-button>
@@ -122,9 +122,20 @@
         <li v-for="run in runs.slice(0, 20)" :key="run.id" class="dashboard-list-item">
           <div class="dashboard-list-heading">
             <strong><time :datetime="run.startedAt">{{ formatDate(run.startedAt) }}</time></strong>
-            <el-tag :type="runStatusType(run.status)" effect="plain" size="small">
-              {{ runStatusLabel(run.status) }}
-            </el-tag>
+            <div class="run-heading-actions">
+              <el-tag :type="runStatusType(run.status)" effect="plain" size="small">
+                {{ runStatusLabel(run.status) }}
+              </el-tag>
+              <el-button
+                v-if="retryingKey === retryKey(run.id) || run.tasks?.some(({ status }) => status === 'failed')"
+                type="danger"
+                plain
+                size="small"
+                :loading="retryingKey === retryKey(run.id)"
+                :disabled="collectionBusy"
+                @click="retryTasks(run)"
+              >补采全部异常</el-button>
+            </div>
           </div>
           <p class="run-metadata">
             {{ run.retryOf ? "补采" : run.trigger === "manual" ? "手动" : "计划任务" }} · 成功 {{ run.successCount ?? 0 }} / 失败 {{ run.failureCount ?? 0 }}
@@ -150,14 +161,14 @@
                 </div>
                 <p v-if="task.error" class="run-task-error">{{ task.error }}</p>
                 <p v-if="task.diagnostics" class="run-task-diagnostics">{{ taskDiagnostics(task.diagnostics) }}</p>
-                <div v-if="task.status === 'failed'" class="run-task-actions">
+                <div v-if="task.status === 'failed' || retryingKey === retryKey(run.id, index)" class="run-task-actions">
                   <el-button
                     type="danger"
                     plain
                     size="small"
-                    :loading="retryingTaskKey === taskRetryKey(run.id, index)"
-                    :disabled="isRunning || isPaused || collecting || Boolean(retryingTaskKey && retryingTaskKey !== taskRetryKey(run.id, index))"
-                    @click="retryFailedTask(run, index)"
+                    :loading="retryingKey === retryKey(run.id, index)"
+                    :disabled="collectionBusy"
+                    @click="retryTasks(run, index)"
                   >补采</el-button>
                 </div>
               </li>
@@ -179,7 +190,7 @@
     />
     <BackupRestoreDialog
       v-model="restoreVisible"
-      :collection-busy="isRunning || isPaused || collecting"
+      :collection-busy="collectionBusy"
       :restore-backup="restoreBackup"
     />
   </div>
@@ -233,7 +244,7 @@ const savingPlan = ref(false);
 const editorVisible = ref(false);
 const editingPlan = ref(null);
 const runsVisible = ref(false);
-const retryingTaskKey = ref("");
+const retryingKey = ref("");
 const restoreVisible = ref(false);
 const exportingBackup = ref(false);
 let statusTimer;
@@ -241,6 +252,7 @@ let dataTimer;
 
 const isRunning = computed(() => currentRun.value?.status === "running");
 const isPaused = computed(() => currentRun.value?.status === "paused" && Boolean(currentRun.value.manualVerification));
+const collectionBusy = computed(() => isRunning.value || isPaused.value || collecting.value || Boolean(retryingKey.value));
 const statusCode = computed(() => isPaused.value ? "paused" : isRunning.value ? "running" : todayStatus.value);
 const clockFormatter = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const dayFormatter = new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric" });
@@ -434,6 +446,7 @@ async function deletePlan(plan) {
 }
 
 async function collectNow() {
+  if (collectionBusy.value || !plans.value.length) return;
   collecting.value = true;
   errorMessage.value = "";
   try {
@@ -477,7 +490,7 @@ function taskRouteLabel(task) {
   return plan ? getRouteLabel(plan) : task.planId;
 }
 
-function taskRetryKey(runId, taskIndex) {
+function retryKey(runId, taskIndex = "all") {
   return `${runId}:${taskIndex}`;
 }
 
@@ -497,27 +510,38 @@ function taskDiagnostics(diagnostics) {
   return details.join("，");
 }
 
-async function retryFailedTask(run, taskIndex) {
-  if (retryingTaskKey.value || isRunning.value || isPaused.value) return;
-  const task = run.tasks?.[taskIndex];
-  if (task?.status !== "failed") return;
+async function retryTasks(run, taskIndex) {
+  if (collectionBusy.value) return;
+  const all = taskIndex === undefined;
+  const indexes = run.tasks?.flatMap((task, index) => task.status === "failed" && (all || taskIndex === index) ? [index] : []) ?? [];
+  if (!indexes.length) return;
 
-  retryingTaskKey.value = taskRetryKey(run.id, taskIndex);
+  retryingKey.value = retryKey(run.id, taskIndex);
   try {
-    const retry = await request("RETRY_FAILED_TASK", { runId: run.id, taskIndex });
+    const updated = all
+      ? await request("RETRY_FAILED_TASKS", { runId: run.id })
+      : await request("RETRY_FAILED_TASK", { runId: run.id, taskIndex });
     await loadData();
-    if (retry.status === "complete") {
-      ElMessage.success("补采成功");
-    } else if (retry.status === "paused") {
+    if (updated.status === "paused") {
+      runsVisible.value = false;
       ElMessage.warning("补采等待人工验证，请按页面提示继续");
+    } else if (all) {
+      const succeeded = indexes.filter((index) => updated.tasks[index]?.status === "complete").length;
+      const failed = indexes.length - succeeded;
+      const message = `补采结束，成功 ${succeeded} 项，失败 ${failed} 项`;
+      if (failed) ElMessage.warning(message);
+      else ElMessage.success(message);
+    } else if (updated.tasks[taskIndex]?.status === "complete") {
+      ElMessage.success("补采成功");
     } else {
-      const failure = retry.tasks?.find(({ status }) => status === "failed")?.error;
+      const failure = updated.tasks[taskIndex]?.error;
       ElMessage.error(failure ? `补采失败：${failure}` : "补采未能获取报价");
     }
   } catch (error) {
+    await loadData();
     ElMessage.error(`补采失败：${error.message}`);
   } finally {
-    retryingTaskKey.value = "";
+    retryingKey.value = "";
   }
 }
 

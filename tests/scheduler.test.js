@@ -63,6 +63,7 @@ test("marks persisted running jobs as interrupted after Chrome restarts", async 
       status: "running",
       successCount: 1,
       failureCount: 0,
+      tasks: [{ status: "complete" }, { status: "running" }],
     },
     {
       id: "run-old",
@@ -87,6 +88,8 @@ test("marks persisted running jobs as interrupted after Chrome restarts", async 
   assert.equal(saved.length, 1);
   assert.equal(saved[0].status, "partial");
   assert.equal(saved[0].endedAt, "2026-11-18T04:00:00.000Z");
+  assert.equal(saved[0].failureCount, 1);
+  assert.equal(saved[0].tasks[1].status, "failed");
 });
 
 test("preserves only the verification pause that belongs to the current browser session", async () => {

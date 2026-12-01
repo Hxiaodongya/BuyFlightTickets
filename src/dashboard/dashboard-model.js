@@ -1,5 +1,27 @@
 import { ALARM_PREFIX } from "../background/scheduler.js";
+import { sortPriceHistoryRows } from "../shared/chart-model.js";
 import { getStopoverStatus, isNonstop } from "../shared/domain.js";
+
+export function getLocalDate(value = new Date()) {
+  const date = new Date(value);
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+}
+
+export function getQuoteTableView(observations, { captureDate = "today", priceOrder, now = new Date() } = {}) {
+  const today = getLocalDate(now);
+  const activeDate = captureDate === "today" ? today : captureDate;
+  const dates = new Set([today, ...observations.map((row) => row.captureDate)]);
+  if (activeDate !== "all") dates.add(activeDate);
+
+  const exportRows = sortPriceHistoryRows(observations, priceOrder);
+  return {
+    today,
+    captureDate: activeDate,
+    captureDates: [...dates].sort().reverse(),
+    visibleRows: activeDate === "all" ? exportRows : exportRows.filter((row) => row.captureDate === activeDate),
+    exportRows,
+  };
+}
 
 export function getQuoteSummary(observations) {
   let lowest = null;

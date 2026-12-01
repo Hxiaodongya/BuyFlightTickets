@@ -73,11 +73,11 @@ export async function markInterruptedRuns(storage, now = new Date(), resumableRu
     const message = run.status === "paused"
       ? "Chrome 会话已结束，无法继续原待验证任务"
       : "Chrome closed before this collection run finished";
-    const pendingVerification = run.tasks?.[run.manualVerification?.taskIndex];
-    if (pendingVerification?.status === "awaiting-manual") {
-      pendingVerification.status = "failed";
-      pendingVerification.error = message;
-      pendingVerification.endedAt = endedAt;
+    for (const task of run.tasks ?? []) {
+      if (task.status !== "running" && task.status !== "awaiting-manual") continue;
+      task.status = "failed";
+      task.error = message;
+      task.endedAt = endedAt;
       run.failureCount = (run.failureCount ?? 0) + 1;
     }
     delete run.manualVerification;

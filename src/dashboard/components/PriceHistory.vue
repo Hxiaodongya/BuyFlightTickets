@@ -105,7 +105,7 @@
           <strong>{{ priceChart.dataDates.length }} 日价格分布</strong> · 按航司归组，满 3 个采集日显示趋势
         </span>
         <span v-if="priceChart.hiddenQuoteCount" class="chart-cutoff-note" role="status">
-          图中隐藏 {{ priceChart.hiddenQuoteCount }} 条高价，完整报价见下表
+          图中隐藏 {{ priceChart.hiddenQuoteCount }} 条高价，可在报价表切换至全部日期查看
         </span>
       </div>
       <PriceChart :chart="priceChart" :rows="observationsById" :selected-key="selectedKey" @select="toggleSelection" />
@@ -125,7 +125,7 @@
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { buildChartModel, buildPriceChartView, filterObservations } from "../../shared/chart-model.js";
 import { getFilterOptions } from "../../shared/ui-model.js";
-import { airlineColor, formatFare, getQuoteSummary, tripLabel } from "../dashboard-model.js";
+import { airlineColor, formatFare, getLocalDate, getQuoteSummary, tripLabel } from "../dashboard-model.js";
 import PriceChart from "./PriceChart.vue";
 import QuoteTable from "./QuoteTable.vue";
 
@@ -196,11 +196,6 @@ const selectedObservations = computed(() => filterObservations(baseObservations.
 }));
 const summary = computed(() => getQuoteSummary(selectedObservations.value));
 const observationsById = computed(() => new Map(selectedObservations.value.map((row) => [row.id, row])));
-
-function getLocalDate(value) {
-  const date = new Date(value);
-  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
-}
 
 const collectionDates = computed(() => props.runs.filter((run) =>
   !props.planId || run.planIds?.includes(props.planId) || run.tasks?.some((task) => task.planId === props.planId),
