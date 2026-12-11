@@ -93,7 +93,7 @@ const chartFrame = ref(null);
 const width = ref(1000);
 const previewKey = ref(null);
 let dismissTimer;
-const shortAirlineNames = { CA: "国航", CZ: "南航", GJ: "长龙", "3U": "川航" };
+const shortAirlineNames = { CA: "国航", CZ: "南航", GJ: "长龙", "3U": "川航", MF: "厦航", HU: "海航" };
 const lanes = [0, -1, 1, -2, 2];
 
 watch(chartFrame, (frame, _previous, onCleanup) => {
@@ -106,7 +106,7 @@ watch(chartFrame, (frame, _previous, onCleanup) => {
 }, { flush: "post" });
 
 const layout = computed(() => {
-  const { mode, dataDates, captureDates, scale, airlines, series, pointGroups, fareCutoff } = props.chart;
+  const { mode, dataDates, captureDates, scale, airlines, series, pointGroups } = props.chart;
   const distribution = mode === "distribution";
   const height = distribution ? (width.value < 500 ? 306 : 362) : 700;
   const left = width.value < 500 ? 59 : 76;
@@ -139,7 +139,7 @@ const layout = computed(() => {
       : selectChartDateLabels(captureDates, plotWidth).map((date) => ({ x: dateX(date), label: date })),
     series: distribution ? [] : series.map((line) => {
       let previous = -2;
-      const path = line.points.filter(({ listedFareCny }) => listedFareCny <= fareCutoff).map((point) => {
+      const path = line.points.map((point) => {
         const index = dateIndices.get(point.captureDate);
         const command = index === previous + 1 ? "L" : "M";
         previous = index;

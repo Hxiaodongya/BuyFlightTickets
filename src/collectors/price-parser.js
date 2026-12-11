@@ -1,5 +1,5 @@
 (function installFlightPriceParser(root) {
-  const FLIGHT_NUMBER_PATTERN = /\b(?:CA|CZ|3U)\s*\d{2,4}\b/gi;
+  const FLIGHT_NUMBER_PATTERN = /\b(?:CA|CZ|3U|MF|HU)\s*\d{2,4}\b/gi;
   const CNY_FARE_PATTERN = /(?:CNY\s*|[¥￥]\s*)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?![\d,.])/i;
   const CLOCK_PATTERN = /\b(?:[01]\d|2[0-3]):[0-5]\d\b/;
   const DATE_PATTERN = /\b\d{4}-\d{2}-\d{2}\b/;
@@ -66,6 +66,10 @@
       cabin: record.cabin || null,
       fareProduct: record.fareProduct || null,
       ...readSchedule(record.departure, record.arrival, record.duration),
+      ...(DATE_PATTERN.test(String(record.arrivalDate ?? "")) ? { arrivalDate: record.arrivalDate } : {}),
+      ...(Number.isInteger(record.arrivalDayOffset) && record.arrivalDayOffset >= 0
+        ? { arrivalDayOffset: record.arrivalDayOffset }
+        : {}),
     };
   }
 
@@ -146,6 +150,123 @@
         duration,
       }, "CZ");
     }).filter(Boolean);
+  }
+
+  function collectXiamenAir(document) {
+    const flightPattern = /\bMF\s*\d{2,4}\b/gi;
+    const cardsByFlight = new Map();
+    const visibleElements = [...document.querySelectorAll("*")].filter(isVisible);
+
+    for (const element of visibleElements) {
+      const text = textOf(element);
+      if (!/\bMF\s*\d{2,4}\b/i.test(text) || !/经济舱[\s\S]{0,60}?[¥￥]\s*\d/.test(text)) continue;
+      const times = [...text.matchAll(new RegExp(CLOCK_PATTERN.source, "g"))];
+      if (times.length < 2) continue;
+      for (const flightNumber of new Set(text.match(flightPattern) ?? [])) {
+        const existing = cardsByFlight.get(flightNumber);
+        if (!existing || text.length < existing.length) {
+          cardsByFlight.set(flightNumber, { element, text, length: text.length });
+        }
+      }
+    }
+
+    const rows = [];
+    let economyFareCardCount = 0;
+    for (const [flightNumber, { text }] of cardsByFlight) {
+      const fareText = text.match(/经济舱[\s\S]{0,60}?[¥￥]\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)/)?.[0];
+      if (!fareText) continue;
+      economyFareCardCount += 1;
+      const times = [...text.matchAll(new RegExp(CLOCK_PATTERN.source, "g"))];
+      const duration = text.match(/(\d+\s*(?:小时|时|h)(?:\s*\d+\s*(?:分钟|分|m))?|\d+\s*(?:分钟|分|m))/i)?.[0];
+      const row = parseFlightRow({
+        flightNo: flightNumber,
+        fareText,
+        routeText: text,
+        departure: times[0]?.[0],
+        arrival: times[1]?.[0],
+        duration,
+        cabin: "economy",
+      }, "MF");
+      if (row) rows.push(row);
+    }
+
+    return {
+      rows,
+      diagnostics: {
+        candidateCount: cardsByFlight.size,
+        visibleCardCount: cardsByFlight.size,
+        flightNumberCardCount: cardsByFlight.size,
+        economyFareCardCount,
+        parsedRowCount: rows.length,
+      },
+    };
+  }
+
+  function collectHainanAir(document, travelDate) {
+    const flightPattern = /\bHU\s*\d{2,4}\b/gi;
+    const candidates = new Map();
+    const visibleElements = [...document.querySelectorAll("*")].filter(isVisible);
+
+    for (const element of visibleElements) {
+      const text = textOf(element);
+      const flightNumbers = [...new Set((text.match(flightPattern) ?? [])
+        .map((flightNumber) => flightNumber.replaceAll(/\s+/g, "").toUpperCase()))];
+      const times = [...text.matchAll(new RegExp(CLOCK_PATTERN.source, "g"))];
+      if (!flightNumbers.length || times.length < 2) continue;
+
+      const flightNo = flightNumbers.join("+");
+      const existing = candidates.get(flightNo);
+      if (!existing || text.length < existing.text.length) candidates.set(flightNo, { text });
+    }
+
+    const rows = [];
+    let economyFareCardCount = 0;
+    for (const [flightNo, { text }] of candidates) {
+      const fareMatch = text.match(/经济舱[\s\S]{0,40}?[¥￥]\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)/);
+      if (!fareMatch) continue;
+      economyFareCardCount += 1;
+      const times = [...text.matchAll(new RegExp(CLOCK_PATTERN.source, "g"))];
+      const duration = text.match(/(\d+\s*(?:小时|时|h)(?:\s*(\d+)\s*(?:分钟|分|m))?|\d+\s*(?:分钟|分|m))/i)?.[0];
+      const dateParts = [...text.matchAll(/(\d{1,2})月(\d{1,2})日/g)];
+      const arrival = getHainanArrivalDate(travelDate, dateParts[0], dateParts[1]);
+      const row = parseFlightRow({
+        flightNo,
+        fareText: fareMatch[0],
+        routeText: text,
+        segmentCount: flightNo.split("+").length,
+        departure: times[0]?.[0],
+        arrival: times[1]?.[0],
+        duration,
+        cabin: "economy",
+        arrivalDate: arrival?.date,
+        arrivalDayOffset: arrival?.dayOffset,
+      }, "HU");
+      if (row) rows.push(row);
+    }
+
+    return {
+      rows,
+      diagnostics: {
+        candidateCount: candidates.size,
+        visibleCardCount: candidates.size,
+        flightNumberCardCount: candidates.size,
+        economyFareCardCount,
+        parsedRowCount: rows.length,
+      },
+    };
+  }
+
+  function getHainanArrivalDate(travelDate, departureMatch, arrivalMatch) {
+    if (!DATE_PATTERN.test(String(travelDate ?? "")) || !departureMatch || !arrivalMatch) return null;
+    const [, departureMonth, departureDay] = departureMatch;
+    const [, arrivalMonth, arrivalDay] = arrivalMatch;
+    const [year] = travelDate.split("-").map(Number);
+    const departure = new Date(Date.UTC(year, Number(departureMonth) - 1, Number(departureDay)));
+    let arrival = new Date(Date.UTC(year, Number(arrivalMonth) - 1, Number(arrivalDay)));
+    if (arrival < departure) arrival = new Date(Date.UTC(year + 1, Number(arrivalMonth) - 1, Number(arrivalDay)));
+    const date = arrival.toISOString().slice(0, 10);
+    const dayOffset = (arrival.valueOf() - departure.valueOf()) / 86_400_000;
+    return { date, dayOffset };
   }
 
   function collectLoongAir(document) {
@@ -261,17 +382,21 @@
     };
   }
 
-  function collectVisibleRows(document, airlineCode) {
+  function collectVisibleRows(document, airlineCode, travelDate) {
     if (airlineCode === "CA") return collectAirChinaRows(document);
     if (airlineCode === "CZ") return collectChinaSouthernRows(document);
+    if (airlineCode === "MF") return collectXiamenAir(document).rows;
+    if (airlineCode === "HU") return collectHainanAir(document, travelDate).rows;
     if (airlineCode === "GJ") return collectLoongAir(document).rows;
     if (airlineCode === "3U") return collectSichuanAir(document).rows;
     return [];
   }
 
-  function collectVisibleRowsWithDiagnostics(document, airlineCode) {
+  function collectVisibleRowsWithDiagnostics(document, airlineCode, travelDate) {
     if (airlineCode === "GJ") return collectLoongAir(document);
     if (airlineCode === "3U") return collectSichuanAir(document);
+    if (airlineCode === "MF") return collectXiamenAir(document);
+    if (airlineCode === "HU") return collectHainanAir(document, travelDate);
     const selectors = {
       CA: {
         card: '[class*="style_tableContentWrapper__"] [class*="style_singleFightWrapper__"]',

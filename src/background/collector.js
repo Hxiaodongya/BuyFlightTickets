@@ -1,8 +1,9 @@
 import { buildQuoteSearchUrl, buildSichuanAirResultUrl } from "../collectors/airline-config.js";
-import { findCityByAirportCode } from "../shared/cities.js";
+import { findCityByAirportCode, getCityById } from "../shared/cities.js";
 import { normalizeObservations } from "../shared/domain.js";
 
 const VERIFICATION_KEY = "pausedCollection";
+const HAINAN_COLLECTION_TIMEOUT_MS = 120_000;
 
 function createId() {
   if (typeof globalThis.crypto?.randomUUID === "function") {
@@ -71,6 +72,148 @@ async function sendToAirlineFrame(tabsApi, tabId, request) {
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
   }
+}
+
+function isHainanAirResultUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.origin === "https://new.hnair.com" &&
+      url.pathname === "/hainanair/ibe/air/searchResults.do";
+  } catch {
+    return false;
+  }
+}
+
+async function findHainanAirResultTab(tabsApi) {
+  if (typeof tabsApi.query !== "function") return null;
+  const tabs = await tabsApi.query({ url: "https://new.hnair.com/hainanair/ibe/air/searchResults.do*" });
+  return tabs.find((tab) => isHainanAirResultUrl(tab.url)) ?? null;
+}
+
+async function createHainanResultTabWaiter(tabsApi, openerTabId, timeoutMs, onResultTab) {
+  if (!tabsApi.onCreated || !tabsApi.onUpdated) {
+    throw new Error("Chrome 标签页事件不可用，无法等待海南航空查询结果");
+  }
+
+  const existingTabs = typeof tabsApi.query === "function"
+    ? await tabsApi.query({}).catch(() => [])
+    : [];
+  const existingUrls = new Map(existingTabs.map((tab) => [tab.id, tab.url]));
+  const candidateTabIds = new Set();
+  let timer;
+  let pollTimer;
+  let settled = false;
+  let resolvePromise;
+  let rejectPromise;
+  let onCreated;
+  let onUpdated;
+  const cleanup = () => {
+    clearTimeout(timer);
+    clearTimeout(pollTimer);
+    tabsApi.onCreated.removeListener(onCreated);
+    tabsApi.onUpdated.removeListener(onUpdated);
+  };
+  const finish = (tab) => {
+    const url = [tab?.pendingUrl, tab?.url].find(isHainanAirResultUrl);
+    const isNewOrNavigated = !existingUrls.has(tab?.id) || !isHainanAirResultUrl(existingUrls.get(tab.id));
+    if (settled || tab?.id == null || !url || !isNewOrNavigated) return;
+    settled = true;
+    cleanup();
+    const resultTab = { ...tab, url };
+    onResultTab?.(resultTab);
+    resolvePromise(resultTab);
+  };
+  const inspectTabs = async () => {
+    if (settled || typeof tabsApi.query !== "function") return;
+    try {
+      const tabs = await tabsApi.query({});
+      const resultTab = tabs.find((tab) => tab.id !== openerTabId &&
+        isHainanAirResultUrl(tab.pendingUrl ?? tab.url) &&
+        (!existingUrls.has(tab.id) || !isHainanAirResultUrl(existingUrls.get(tab.id))));
+      if (resultTab) finish(resultTab);
+    } catch {
+      // Tab events remain active if querying the tab list is unavailable.
+    }
+    if (!settled) pollTimer = setTimeout(inspectTabs, 200);
+  };
+  const promise = new Promise((resolve, reject) => {
+    resolvePromise = resolve;
+    rejectPromise = reject;
+    onCreated = (tab) => {
+      if (tab?.id == null) return;
+      candidateTabIds.add(tab.id);
+      finish(tab);
+    };
+    onUpdated = (tabId, changeInfo, tab) => {
+      if (!candidateTabIds.has(tabId) && isHainanAirResultUrl(existingUrls.get(tabId))) return;
+      const url = [changeInfo.url, tab.pendingUrl, tab.url].find(isHainanAirResultUrl);
+      if (url) finish({ ...tab, url });
+    };
+    tabsApi.onCreated.addListener(onCreated);
+    tabsApi.onUpdated.addListener(onUpdated);
+    timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      rejectPromise(new Error("海南航空官网未打开航班查询结果"));
+    }, timeoutMs);
+    void inspectTabs();
+  });
+
+  return {
+    promise,
+    cancel() {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolvePromise(null);
+    },
+  };
+}
+
+async function submitHainanAirSearch(tabsApi, tab, request, timeoutMs, keepInBackground, onResultTab) {
+  const resultTabWaiter = await createHainanResultTabWaiter(tabsApi, tab.id, timeoutMs, onResultTab);
+  void resultTabWaiter.promise.catch(() => {});
+  try {
+    if (keepInBackground) await tabsApi.update(tab.id, { active: true });
+    const response = await withTimeout(sendToAirlineFrame(tabsApi, tab.id, {
+      type: "SUBMIT_HAINAN_AIR_SEARCH",
+      searchUrl: request.searchUrl,
+      originName: request.plan?.originCityName ?? request.originName,
+      destinationName: request.plan?.destinationCityName ?? request.destinationName,
+    }), timeoutMs, "海南航空提交查询");
+    if (response?.pauseReason || !response?.submitted) return { response };
+
+    const resultTab = await resultTabWaiter.promise;
+    if (!resultTab) throw new Error("海南航空查询结果标签页已取消");
+    const visibleResultTab = keepInBackground
+      ? await tabsApi.update(resultTab.id, { active: true })
+      : resultTab;
+    const loadedResultTab = await waitForTabComplete(tabsApi, visibleResultTab, timeoutMs);
+    return { response, resultTab: loadedResultTab };
+  } finally {
+    resultTabWaiter.cancel();
+  }
+}
+
+export async function openHainanAirQuoteSearch(tabsApi, quote, timeoutMs = 45_000) {
+  const searchUrl = quote?.airlineCode === "HU" ? buildQuoteSearchUrl(quote) : null;
+  if (!searchUrl) throw new Error("海南航空报价缺少可查询的航线或出行日期");
+
+  const tab = await tabsApi.create({ url: searchUrl, active: true });
+  if (tab?.id == null) throw new Error("无法打开海南航空查询标签页");
+  await waitForTabComplete(tabsApi, tab, timeoutMs);
+  const originName = getCityById(quote.originCityId)?.name ?? findCityByAirportCode(quote.originCode)?.name;
+  const destinationName = getCityById(quote.destinationCityId)?.name ?? findCityByAirportCode(quote.destinationCode)?.name;
+  const { response, resultTab } = await submitHainanAirSearch(tabsApi, tab, {
+    searchUrl,
+    originName,
+    destinationName,
+  }, timeoutMs, false);
+  if (response?.pauseReason) return response;
+  if (!resultTab) throw new Error(response?.error || "海南航空没有确认查询");
+  await tabsApi.remove(tab.id).catch(() => {});
+  return { submitted: true };
 }
 
 export async function openLoongAirQuoteSearch(tabsApi, quote, timeoutMs = 45_000) {
@@ -296,7 +439,11 @@ export function createCollector({
       tasks: run.tasks.map((entry) => entry === task ? { ...task, status: "awaiting-manual" } : entry),
     };
     const { requestId, airlineCode, searchUrl, resultUrl, travelDate } = request;
-    const watch = { requestId, airlineCode, searchUrl, ...(resultUrl ? { resultUrl, travelDate } : {}) };
+    const watch = {
+      requestId, airlineCode, searchUrl,
+      ...(resultUrl ? { resultUrl, travelDate } : {}),
+      ...(airlineCode === "HU" ? { travelDate, plan: request.plan } : {}),
+    };
     const checkpoint = { runId: run.id, taskIndex, tabId, plans, watch };
     if (retryTaskIndexes) checkpoint.retryTaskIndexes = retryTaskIndexes;
     await sessionArea.set({ [VERIFICATION_KEY]: checkpoint });
@@ -311,16 +458,16 @@ export function createCollector({
     void tabsApi.sendMessage(tabId, { type: "WATCH_VERIFICATION_RESULTS", ...watch }, { frameId: 0 }).catch(() => {});
   }
 
-  async function requestResult(tabId, request, adapter) {
+  async function requestResult(tabId, request, adapter, responseTimeoutMs = timeoutMs) {
     const resultWaiter = adapter.pushResult
-      ? createRuntimeResultWaiter(runtimeApi, request.requestId, request.airlineCode, timeoutMs)
+      ? createRuntimeResultWaiter(runtimeApi, request.requestId, request.airlineCode, responseTimeoutMs)
       : null;
     try {
       const response = await withTimeout(
-        request.airlineCode === "GJ" || request.airlineCode === "3U"
+        request.airlineCode === "GJ" || request.airlineCode === "3U" || request.airlineCode === "HU"
           ? sendToAirlineFrame(tabsApi, tabId, request)
           : tabsApi.sendMessage(tabId, request),
-        timeoutMs,
+        responseTimeoutMs,
         "Airline response",
       );
       if (response?.type === "COLLECTION_PENDING") {
@@ -346,6 +493,10 @@ export function createCollector({
   async function collectJob(run, task, { plans, retainedTabId, verifiedResult, retryTaskIndexes }) {
     let tabId = retainedTabId;
     let keepTab = false;
+    const createdTabIds = new Set();
+    const taskTimeoutMs = task.airlineCode === "HU"
+      ? Math.max(timeoutMs, HAINAN_COLLECTION_TIMEOUT_MS)
+      : timeoutMs;
     try {
       const plan = plans.find(({ id }) => id === task.planId);
       if (!plan) throw new Error("查询计划已删除，本项未采集");
@@ -376,13 +527,17 @@ export function createCollector({
         throw new Error("Airline adapter returned an invalid HTTPS URL");
       }
 
+      const existingHainanResultTab = tabId == null && task.airlineCode === "HU"
+        ? await findHainanAirResultTab(tabsApi)
+        : null;
       const tab = tabId == null
-        ? await tabsApi.create({ url: searchUrl, active: false })
+        ? existingHainanResultTab ?? await tabsApi.create({ url: searchUrl, active: false })
         : await getRetainedTab(tabId);
       tabId = tab?.id;
       if (tabId == null) {
         throw new Error("Chrome did not create an airline tab");
       }
+      if (retainedTabId == null && !existingHainanResultTab) createdTabIds.add(tabId);
       const requestId = retryTaskIndexes ? createId() : `${run.id}:${run.tasks.indexOf(task)}`;
       const request = {
         type: "GET_COLLECTION_REQUEST",
@@ -396,11 +551,52 @@ export function createCollector({
       if (task.airlineCode === "3U") request.resultUrl = buildSichuanAirResultUrl(searchUrl);
       let response;
       try {
-        const loadedTab = await waitForTabComplete(tabsApi, tab, timeoutMs);
+        const loadedTab = await waitForTabComplete(tabsApi, tab, taskTimeoutMs);
         const issue = request.resultUrl ? await reachSichuanAirBooking(tabsApi, loadedTab, request, timeoutMs) : null;
-        response = issue
-          ? { type: "COLLECTION_PAUSED", requestId, airlineCode: task.airlineCode, reason: issue.pauseReason }
-          : await requestResult(tabId, request, adapter);
+        if (issue) {
+          response = { type: "COLLECTION_PAUSED", requestId, airlineCode: task.airlineCode, reason: issue.pauseReason };
+        } else if (task.airlineCode === "HU" && isHainanAirResultUrl(loadedTab.url)) {
+          await tabsApi.update(tabId, { active: true });
+          const submission = await withTimeout(sendToAirlineFrame(tabsApi, tabId, {
+            type: "SUBMIT_HAINAN_RESULT_SEARCH",
+            searchUrl,
+            originName: travelPlan.originCityName,
+            destinationName: travelPlan.destinationCityName,
+          }), taskTimeoutMs, "海南航空列表页提交查询");
+          if (submission?.pauseReason) {
+            response = {
+              type: "COLLECTION_PAUSED", requestId, airlineCode: task.airlineCode,
+              reason: submission.pauseReason,
+            };
+          } else if (!submission?.submitted) {
+            throw new Error(submission?.error || "海南航空列表页没有确认查询");
+          } else {
+            response = await requestResult(tabId, request, adapter, taskTimeoutMs);
+          }
+        } else if (task.airlineCode === "HU") {
+          const submission = await submitHainanAirSearch(
+            tabsApi,
+            loadedTab,
+            request,
+            taskTimeoutMs,
+            true,
+            (resultTab) => createdTabIds.add(resultTab.id),
+          );
+          if (submission.response?.pauseReason) {
+            response = {
+              type: "COLLECTION_PAUSED", requestId, airlineCode: task.airlineCode,
+              reason: submission.response.pauseReason,
+            };
+          } else if (!submission.response?.submitted || !submission.resultTab) {
+            throw new Error(submission.response?.error || "海南航空没有确认查询");
+          } else {
+            createdTabIds.add(submission.resultTab.id);
+            tabId = submission.resultTab.id;
+            response = await requestResult(tabId, request, adapter, taskTimeoutMs);
+          }
+        } else {
+          response = await requestResult(tabId, request, adapter);
+        }
       } catch (error) {
         if (retainedTabId == null) throw error;
         await getRetainedTab(tabId);
@@ -438,7 +634,9 @@ export function createCollector({
       );
       await storeCollectedObservations(task, observations);
     } finally {
-      if (!keepTab) await closeTab(tabId);
+      if (!keepTab && tabId != null && retainedTabId != null) createdTabIds.add(tabId);
+      if (keepTab) createdTabIds.delete(tabId);
+      for (const createdTabId of createdTabIds) await closeTab(createdTabId);
     }
   }
 

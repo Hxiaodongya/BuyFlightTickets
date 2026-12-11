@@ -23,8 +23,10 @@ export function getQuoteTableView(observations, { captureDate = "today", priceOr
   };
 }
 
-export function getQuoteSummary(observations) {
+export function getQuoteSummary(observations, { now = new Date() } = {}) {
+  const today = getLocalDate(now);
   let lowest = null;
+  let todayLowest = null;
   let latestRange = null;
   const lowestIds = [];
   const flights = new Set();
@@ -40,6 +42,13 @@ export function getQuoteSummary(observations) {
       if (row.capturedAt > lowest.capturedAt) lowest = row;
     }
 
+    if (date === today && (
+      !todayLowest || fare < todayLowest.listedFareCny ||
+      (fare === todayLowest.listedFareCny && row.capturedAt > todayLowest.capturedAt)
+    )) {
+      todayLowest = row;
+    }
+
     if (!latestRange || date > latestRange.date) {
       latestRange = { date, min: fare, max: fare, count: 1 };
     } else if (date === latestRange.date) {
@@ -48,7 +57,10 @@ export function getQuoteSummary(observations) {
       latestRange.count += 1;
     }
   }
-  return { lowest, lowestIds, latestRange, flightCount: flights.size, quoteCount: observations.length };
+  return {
+    lowest, lowestIds, todayLowest,
+    latestRange, flightCount: flights.size, quoteCount: observations.length,
+  };
 }
 
 export function findNextCollection(plans, alarms, planId, now = Date.now()) {
@@ -62,7 +74,7 @@ export function findNextCollection(plans, alarms, planId, now = Date.now()) {
   return next;
 }
 
-const airlineColors = { CA: "--dashboard-ca", CZ: "--dashboard-cz", GJ: "--dashboard-gj", "3U": "--dashboard-3u" };
+const airlineColors = { CA: "--dashboard-ca", CZ: "--dashboard-cz", GJ: "--dashboard-gj", "3U": "--dashboard-3u", MF: "--dashboard-mf", HU: "--dashboard-hu" };
 const fareFormatter = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
 
 export function airlineColor(code) {

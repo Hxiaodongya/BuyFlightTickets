@@ -5,6 +5,8 @@
     "b2c.csair.com": { code: "CZ", name: "南航" },
     "www.loongair.cn": { code: "GJ", name: "长龙航空" },
     "flights.sichuanair.com": { code: "3U", name: "四川航空" },
+    "www.xiamenair.com": { code: "MF", name: "厦门航空" },
+    "new.hnair.com": { code: "HU", name: "海南航空" },
   }[location.hostname];
   if (!airline) return;
   const loongAir = airline.code === "GJ" ? globalThis.FlightTrackerLoongAir : null;
@@ -165,8 +167,21 @@
     return null;
   }
 
-  function matchesSearch(expectedUrl, travelDate) {
+  function matchesHainanSearch(travelDate, plan) {
+    const currentUrl = new URL(location.href);
+    const origin = document.querySelector("#quickSearchLocationOnewayOrg_input_location");
+    const destination = document.querySelector("#quickSearchLocationOnewayDst_input_location");
+    const dateInput = [...document.querySelectorAll("#searchForm input")]
+      .find((input) => input.value === travelDate);
+    return currentUrl.pathname === "/hainanair/ibe/air/searchResults.do" &&
+      origin?.value?.includes(plan?.originCityName ?? "\0") &&
+      destination?.value?.includes(plan?.destinationCityName ?? "\0") &&
+      Boolean(dateInput);
+  }
+
+  function matchesSearch(expectedUrl, travelDate, plan) {
     if (loongAir) return loongAir.matchesResult(expectedUrl);
+    if (airline.code === "HU") return matchesHainanSearch(travelDate, plan);
     const currentUrl = new URL(location.href);
     const matchesUrl = currentUrl.origin === expectedUrl.origin &&
       currentUrl.pathname === expectedUrl.pathname &&
@@ -184,7 +199,7 @@
   }
 
   function readResults(travelDate) {
-    const collection = parser.collectVisibleRowsWithDiagnostics(document, airline.code);
+    const collection = parser.collectVisibleRowsWithDiagnostics(document, airline.code, travelDate);
     if (airline.code !== "3U") return collection;
     const rows = collection.rows.filter((row) => row.travelDate === travelDate);
     return { rows, diagnostics: { ...collection.diagnostics, parsedRowCount: rows.length } };
@@ -201,7 +216,7 @@
     let sending = false;
     const timer = setInterval(async () => {
       if (sending) return;
-      if (!matchesSearch(expectedUrl, request.travelDate) || loongAir?.isLoading() || detectCurrentPageIssue()) {
+      if (!matchesSearch(expectedUrl, request.travelDate, request.plan) || loongAir?.isLoading() || detectCurrentPageIssue()) {
         signature = null;
         return;
       }
@@ -240,13 +255,13 @@
     return true;
   }
 
-  async function waitForResults({ searchUrl, resultUrl, travelDate }) {
+  async function waitForResults({ searchUrl, resultUrl, travelDate, plan }) {
     const expectedUrl = new URL(resultUrl ?? searchUrl);
     if (loongAir) {
       const submission = await loongAir.submitSearch(expectedUrl);
       if (submission.pauseReason) return submission;
     }
-    const deadline = Date.now() + 25_000;
+    const deadline = Date.now() + (airline.code === "HU" ? 120_000 : 25_000);
     const acknowledged = new Set();
     let airChinaNoticeSequenceStarted = false;
     let airChinaNoticeSequenceComplete = false;
@@ -256,6 +271,7 @@
     let rowsStableSince = null;
     let latestRows = [];
     let noticeClickCount = 0;
+    let searchMismatchSince;
     let latestDiagnostics = {
       candidateCount: 0,
       visibleCardCount: 0,
@@ -270,13 +286,21 @@
       const pageIssue = detectCurrentPageIssue({ includeNoFlights: false });
       if (pageIssue?.reason === "human-verification") return { pauseReason: pageIssue.reason };
       if (pageIssue) throw new Error(pageIssue.message);
-      if (!matchesSearch(expectedUrl, travelDate)) {
+      if (!matchesSearch(expectedUrl, travelDate, plan)) {
+        if (airline.code === "HU") {
+          searchMismatchSince ??= Date.now();
+          if (Date.now() - searchMismatchSince < 15_000) {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            continue;
+          }
+        }
         if (airline.code === "3U") {
           const noFlights = detectCurrentPageIssue();
           if (noFlights?.message) throw new Error(noFlights.message);
         }
         throw new Error(`${airline.name}结果页与查询的航线或日期不匹配，未保存价格`);
       }
+      searchMismatchSince = undefined;
 
       const collection = readResults(travelDate);
       const isLoongAirLoading = loongAir?.isLoading();
@@ -321,7 +345,9 @@
             rowsStableSince = Date.now();
           } else if (Date.now() - rowsStableSince >= resultStableDuration) {
             return {
-              rows: latestRows.map((row) => ({ ...row, sourceUrl: resultUrl ?? location.href })),
+              rows: latestRows.map((row) => airline.code === "HU"
+                ? { ...row }
+                : { ...row, sourceUrl: resultUrl ?? location.href }),
               diagnostics: latestDiagnostics,
             };
           }
@@ -355,6 +381,8 @@
             : "南航重要提示未确认，未保存价格"
           : latestRows.length > 0
             ? "航班列表仍在变化，未保存不完整结果"
+          : airline.code === "HU"
+            ? "海南航空航班列表加载超时，未保存价格"
           : airline.code === "CA" && !requeryTriggered
             ? "未找到国航“重新查询”按钮，未触发查询"
             : airline.code === "CA" && !searchSubmitted

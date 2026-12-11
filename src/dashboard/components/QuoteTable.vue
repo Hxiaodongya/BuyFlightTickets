@@ -131,7 +131,7 @@ const priceOrder = ref(null);
 const captureDate = ref("today");
 const openingQuoteId = ref(null);
 const tableScroll = ref(null);
-const formQuoteMessages = { GJ: "OPEN_LOONG_AIR_QUOTE", "3U": "OPEN_SICHUAN_AIR_QUOTE" };
+const formQuoteMessages = { GJ: "OPEN_LOONG_AIR_QUOTE", "3U": "OPEN_SICHUAN_AIR_QUOTE", HU: "OPEN_HAINAN_AIR_QUOTE" };
 const highlightedIds = computed(() => new Set(props.selection?.observationIds));
 const view = computed(() => getQuoteTableView(props.observations, {
   captureDate: props.selection ? props.selection.captureDate ?? "all" : captureDate.value,

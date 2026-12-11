@@ -71,6 +71,12 @@ test("normalizes a city-only plan and discards legacy or unsupported fields", ()
   }
 });
 
+test("accepts Xiamen Air in a collection plan", () => {
+  const plan = normalizePlan({ ...validPlan, airlineCodes: ["MF"] });
+
+  assert.deepEqual(plan.airlineCodes, ["MF"]);
+});
+
 test("stores city fields and fixed economy collection values on observations", () => {
   const plan = normalizePlan({ ...validPlan, id: "plan-1" });
   const [observation] = normalizeObservations(

@@ -5,6 +5,8 @@ export const AIRLINE_NAMES = Object.freeze({
   CZ: "中国南方航空",
   GJ: "长龙航空",
   "3U": "四川航空",
+  MF: "厦门航空",
+  HU: "海南航空",
 });
 
 export function isValidDate(value) {

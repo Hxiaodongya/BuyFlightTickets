@@ -119,6 +119,38 @@ export const airlineAdapters = Object.freeze({
     }).toString();
     return url.href;
   }),
+  MF: createAirlineAdapter(({ origin, destination, travelDate }) => {
+    const url = new URL("https://www.xiamenair.com/zh-cn/nticket.html");
+    url.search = new URLSearchParams({
+      tripType: "OW",
+      "orgCodeArr[0]": origin.cityCode,
+      "dstCodeArr[0]": destination.cityCode,
+      "orgDateArr[0]": travelDate,
+      dstDate: "",
+      isInter: "false",
+      adtNum: "1",
+      chdNum: "0",
+      infNum: "0",
+      JFCabinFirst: "false",
+      acntCd: "",
+      mode: "Money",
+      partner: "false",
+      jcgm: "false",
+      paxType: "",
+      isPet: "false",
+      petType: "noseat",
+    }).toString();
+    return url.href;
+  }),
+  HU: createAirlineAdapter(({ origin, destination, travelDate }) => {
+    const url = new URL("https://www.hnair.com/");
+    url.search = new URLSearchParams({
+      flightTrackerFrom: origin.cityCode,
+      flightTrackerTo: destination.cityCode,
+      flightTrackerDate: travelDate,
+    }).toString();
+    return url.href;
+  }),
   GJ: createAirlineAdapter(({ origin, destination, travelDate }) => {
     const url = new URL("https://www.loongair.cn/#/web/home");
     url.search = new URLSearchParams({

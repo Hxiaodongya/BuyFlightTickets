@@ -1,5 +1,5 @@
 import { airlineAdapters } from "../collectors/airline-config.js";
-import { createCollector, openLoongAirQuoteSearch, openSichuanAirQuoteSearch } from "./collector.js";
+import { createCollector, openHainanAirQuoteSearch, openLoongAirQuoteSearch, openSichuanAirQuoteSearch } from "./collector.js";
 import {
   createScheduler,
   getTodayCollectionStatus,
@@ -113,12 +113,13 @@ async function handleMessage(message, sender) {
     }
     case "OPEN_LOONG_AIR_QUOTE":
     case "OPEN_SICHUAN_AIR_QUOTE":
+    case "OPEN_HAINAN_AIR_QUOTE":
       if (sender?.url !== dashboardUrl) {
         throw new Error("请从扩展的航班报价页打开查询");
       }
-      return message.type === "OPEN_SICHUAN_AIR_QUOTE"
-        ? openSichuanAirQuoteSearch(chrome.tabs, message.quote)
-        : openLoongAirQuoteSearch(chrome.tabs, message.quote);
+      if (message.type === "OPEN_SICHUAN_AIR_QUOTE") return openSichuanAirQuoteSearch(chrome.tabs, message.quote);
+      if (message.type === "OPEN_HAINAN_AIR_QUOTE") return openHainanAirQuoteSearch(chrome.tabs, message.quote);
+      return openLoongAirQuoteSearch(chrome.tabs, message.quote);
     case "GET_RUNS":
       return storage.listRuns();
     default:

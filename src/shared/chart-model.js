@@ -1,16 +1,51 @@
-import { getSeriesKey, getStopoverStatus, isNonstop } from "./domain.js";
+import { getSeriesKey, getStopoverStatus, isNonstop, isValidClock, isValidDate } from "./domain.js";
+
+function makeFlightDateTime(date, time) {
+  if (!isValidDate(date) || !isValidClock(time)) {
+    return null;
+  }
+  return `${date} ${time}`;
+}
+
+function isValidDateTimeFilter(value) {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const [date, time, ...extra] = value.split(" ");
+  return extra.length === 0 && isValidDate(date) && isValidClock(time);
+}
 
 export function filterObservations(observations, filters = {}) {
   const selectedValues = Array.isArray(filters.selectedValues)
     ? new Set(filters.selectedValues)
     : null;
+  const maximumFareCny = filters.maximumFareCny === "" || filters.maximumFareCny == null
+    ? null
+    : Number(filters.maximumFareCny);
+  const departureFrom = isValidDateTimeFilter(filters.departureFrom) ? filters.departureFrom : null;
+  const arrivalUntil = isValidDateTimeFilter(filters.arrivalUntil) ? filters.arrivalUntil : null;
 
   return observations.filter((observation) => {
+    if (Number.isFinite(maximumFareCny) && observation.listedFareCny > maximumFareCny) {
+      return false;
+    }
     if (filters.planId && observation.planId !== filters.planId) {
       return false;
     }
     if (filters.travelDate && observation.travelDate !== filters.travelDate) {
       return false;
+    }
+    if (departureFrom) {
+      const departureDateTime = makeFlightDateTime(observation.travelDate, observation.departureTime);
+      if (!departureDateTime || departureDateTime < departureFrom) {
+        return false;
+      }
+    }
+    if (arrivalUntil) {
+      const arrivalDateTime = makeFlightDateTime(observation.arrivalDate, observation.arrivalTime);
+      if (!arrivalDateTime || arrivalDateTime > arrivalUntil) {
+        return false;
+      }
     }
     if (filters.tripType === "direct" && !isNonstop(observation)) return false;
     if (filters.tripType === "stopover" && getStopoverStatus(observation) !== true) return false;
@@ -117,17 +152,6 @@ function groupChartPoints(series, byAirline = false) {
   return [...groupsByPosition.values()];
 }
 
-function getHighFareCutoff(series) {
-  const prices = series.flatMap(({ points }) => points.map(({ listedFareCny }) => listedFareCny))
-    .sort((left, right) => left - right);
-  const tailSize = Math.max(2, Math.ceil(prices.length * 0.1));
-  for (let index = Math.max(2, prices.length - tailSize); index < prices.length; index += 1) {
-    const lowerFare = prices[index - 1];
-    if (prices[index] - lowerFare >= Math.max(350, lowerFare * 0.25)) return lowerFare;
-  }
-  return Infinity;
-}
-
 function buildPriceScale(groups, intervals) {
   if (!groups.length) return null;
   const { low, high } = groups.reduce((bounds, { listedFareCny }) => ({
@@ -145,7 +169,7 @@ function buildPriceScale(groups, intervals) {
   return { min, max, ticks };
 }
 
-export function buildPriceChartView(model, { focusLowPrices = true } = {}) {
+export function buildPriceChartView(model) {
   const dataDates = [...new Set(model.pointGroups.map(({ captureDate }) => captureDate))].sort();
   const distribution = dataDates.length <= 2;
   const groups = distribution
@@ -154,15 +178,11 @@ export function buildPriceChartView(model, { focusLowPrices = true } = {}) {
       left.listedFareCny - right.listedFareCny,
     )
     : model.pointGroups;
-  const fareCutoff = focusLowPrices ? getHighFareCutoff(model.series) : Infinity;
-  const pointGroups = groups.filter(({ listedFareCny }) => listedFareCny <= fareCutoff);
-  const hiddenQuoteCount = groups.reduce((count, group) =>
-    count + (group.listedFareCny > fareCutoff ? group.observationIds.length : 0), 0);
-  const airlines = [...new Set(pointGroups.map(({ airlineCode }) => airlineCode).filter(Boolean))].sort();
+  const airlines = [...new Set(groups.map(({ airlineCode }) => airlineCode).filter(Boolean))].sort();
   return {
     mode: distribution ? "distribution" : "trend",
-    dataDates, airlines, pointGroups, fareCutoff, hiddenQuoteCount,
-    scale: buildPriceScale(pointGroups, distribution ? 6 : 8),
+    dataDates, airlines, pointGroups: groups,
+    scale: buildPriceScale(groups, distribution ? 6 : 8),
     captureDates: model.captureDates,
     series: model.series,
   };

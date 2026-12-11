@@ -21,6 +21,7 @@ const cityPlan = {
 
 const airChinaUrl = "https://www.airchina.com.cn/flight/oneway/hgh-cgq/2027-02-04";
 const chinaSouthernUrl = "https://b2c.csair.com/B2C40/newTrips/static/main/page/booking/index.html?t=S&c1=HGH&c2=CGQ&d1=2027-02-04&at=1&ct=0&it=0&b1=HGH&b2=CGQ&orderChannel=JPSS-YDXC";
+const xiamenAirUrl = "https://www.xiamenair.com/zh-cn/nticket.html?tripType=OW&orgCodeArr%5B0%5D=HGH&dstCodeArr%5B0%5D=CGQ&orgDateArr%5B0%5D=2027-02-05&dstDate=&isInter=false&adtNum=1&chdNum=0&infNum=0&JFCabinFirst=false&acntCd=&mode=Money&partner=false&jcgm=false&paxType=&isPet=false&petType=noseat";
 const quote = {
   originCityId: cityPlan.originCityId,
   destinationCityId: cityPlan.destinationCityId,
@@ -32,6 +33,7 @@ const quote = {
 test("opens results for the quote's airline, stored route, and travel date", () => {
   assert.equal(buildQuoteSearchUrl({ ...quote, airlineCode: "CA" }), airChinaUrl);
   assert.equal(buildQuoteSearchUrl({ ...quote, airlineCode: "CZ" }), chinaSouthernUrl);
+  assert.equal(buildQuoteSearchUrl({ ...quote, airlineCode: "MF", travelDate: "2027-02-05" }), xiamenAirUrl);
 });
 
 test("preserves the exact airport in historical quotes with airport codes", () => {
@@ -101,6 +103,13 @@ test("opens China Southern's one-way list for the selected cities and one adult"
   assert.equal(
     beijingToShanghai.href,
     "https://b2c.csair.com/B2C40/newTrips/static/main/page/booking/index.html?t=S&c1=BJS&c2=SHA&d1=2027-02-04&at=1&ct=0&it=0&b1=PEK-PKX&b2=SHA-PVG&orderChannel=JPSS-YDXC",
+  );
+});
+
+test("opens Xiamen Air's one-way cash economy list for the selected cities and date", () => {
+  assert.equal(
+    airlineAdapters.MF.buildSearchUrl({ plan: cityPlan, travelDate: "2027-02-05" }),
+    xiamenAirUrl,
   );
 });
 
@@ -255,6 +264,51 @@ test("reads China Southern economy fares from live zls flight cells", () => {
       durationMinutes: null,
     },
   ]);
+});
+
+test("reads Xiamen Air economy fares by MF flight number, including codeshares", () => {
+  const direct = makeElement("MF8043 波音738 早餐\n09:35 杭州萧山T3\n3小时5分钟 直飞：\n12:40 长春龙嘉T2\n经济舱 ¥ 2,140 起");
+  const codeshare = makeElement("MF4561 实际承运 四川航空 3U6225\n07:50 杭州萧山T4\n3小时10分钟 直飞：\n11:00 长春龙嘉T2\n经济舱 ¥ 1,655 起");
+  const cardWithoutFare = makeElement("MF8029 波音738 晚餐\n17:00 杭州萧山T3\n2小时55分钟 直飞：\n19:55 长春龙嘉T2\n经济舱");
+  const cardWithFare = makeElement("MF8029 波音738 晚餐\n17:00 杭州萧山T3\n2小时55分钟 直飞：\n19:55 长春龙嘉T2\n经济舱 ¥ 1,325 起");
+  const page = makeElement("", { "*": [direct, codeshare, cardWithoutFare, cardWithFare] });
+
+  assert.deepEqual(plainRows(parser.collectVisibleRows(page, "MF")), [
+    {
+      flightNo: "MF8043", listedFareCny: 2140, stopCount: 0, transferCount: 0,
+      hasStopover: false, stopoverName: null, cabin: "economy", fareProduct: null,
+      departureTime: "09:35", arrivalTime: "12:40", arrivalDate: null,
+      arrivalDayOffset: null, durationMinutes: 185,
+    },
+    {
+      flightNo: "MF4561", listedFareCny: 1655, stopCount: 0, transferCount: 0,
+      hasStopover: false, stopoverName: null, cabin: "economy", fareProduct: null,
+      departureTime: "07:50", arrivalTime: "11:00", arrivalDate: null,
+      arrivalDayOffset: null, durationMinutes: 190,
+    },
+    {
+      flightNo: "MF8029", listedFareCny: 1325, stopCount: 0, transferCount: 0,
+      hasStopover: false, stopoverName: null, cabin: "economy", fareProduct: null,
+      departureTime: "17:00", arrivalTime: "19:55", arrivalDate: null,
+      arrivalDayOffset: null, durationMinutes: 175,
+    },
+  ]);
+});
+
+test("injects the result collector into Xiamen Air's official booking page", async () => {
+  const entry = manifest.content_scripts.find(({ matches }) => matches.some(
+    (pattern) => "https://www.xiamenair.com/zh-cn/nticket.html?tripType=OW".startsWith(pattern.slice(0, -1)),
+  ));
+  assert.ok(entry);
+  assert.ok(entry.js.includes("src/collectors/price-parser.js"));
+  assert.ok(entry.js.includes("src/collectors/result-page.js"));
+
+  const response = await requestCollection({
+    url: xiamenAirUrl,
+    airlineCode: "MF",
+    document: { body: makeElement("杭州-长春"), querySelectorAll: () => [] },
+  });
+  assert.match(response.error, /未识别到厦门航空航班列表/);
 });
 
 test("collects Air China total time and arrival day offset from the itinerary summary", () => {

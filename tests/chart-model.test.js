@@ -98,26 +98,25 @@ test("uses a timeline for three populated dates and preserves gaps in attempted 
   assert.deepEqual(chart.pointGroups.find((group) => group.observationIds.includes("2")).observationIds, ["2", "3"]);
 });
 
-test("focuses the axis on the lower fare cluster without removing quotes from the source model", () => {
+test("keeps all fares visible in distribution and trend charts", () => {
   const fares = [1650, 1700, 1900, 5300, 5900];
-  const model = buildChartModel(fares.map((fare, index) => chartQuote(String(index), "2026-11-20", "GJ", fare)));
-  const focused = buildPriceChartView(model);
-  assert.equal(focused.hiddenQuoteCount, 2);
-  assert.deepEqual(focused.pointGroups.map(({ listedFareCny }) => listedFareCny), fares.slice(0, 3));
-  assert.ok(focused.scale.max >= 1900 && focused.scale.max < 5300);
-  assert.ok(focused.scale.ticks.every((tick, index, ticks) => index === 0 || tick < ticks[index - 1]));
-  const full = buildPriceChartView(model, { focusLowPrices: false });
-  assert.equal(full.hiddenQuoteCount, 0);
-  assert.deepEqual(full.pointGroups.map(({ listedFareCny }) => listedFareCny), fares);
-  assert.ok(full.scale.max >= 5900);
-  assert.equal(model.pointGroups.length, 5);
-});
+  const distribution = buildPriceChartView(buildChartModel(
+    fares.map((fare, index) => chartQuote(String(index), "2026-11-20", "GJ", fare)),
+  ));
+  assert.equal(distribution.mode, "distribution");
+  assert.deepEqual(distribution.pointGroups.map(({ listedFareCny }) => listedFareCny), fares);
+  assert.ok(distribution.scale.max >= 5900);
+  assert.equal(Object.hasOwn(distribution, "hiddenQuoteCount"), false);
 
-test("does not hide gradual price variation or half of a two-quote sample", () => {
-  for (const fares of [[1650, 5900], [1650, 1750, 1900, 2100, 2250]]) {
-    const model = buildChartModel(fares.map((fare, index) => chartQuote(String(index), "2026-11-20", "GJ", fare)));
-    assert.equal(buildPriceChartView(model).hiddenQuoteCount, 0);
-  }
+  const trendRows = fares.map((fare, index) => ({
+    ...chartQuote(String(index), `2026-11-${String(18 + index).padStart(2, "0")}`, "GJ", fare),
+    flightNo: "GJ100",
+  }));
+  const trend = buildPriceChartView(buildChartModel(trendRows));
+  assert.equal(trend.mode, "trend");
+  assert.deepEqual(trend.pointGroups.map(({ listedFareCny }) => listedFareCny), fares);
+  assert.deepEqual(trend.series[0].points.map(({ listedFareCny }) => listedFareCny), fares);
+  assert.ok(trend.scale.max >= 5900);
 });
 
 test("intersects route, travel date, and trip type filters", () => {
@@ -257,6 +256,13 @@ test("identifies the lowest single flight after filters are applied", () => {
   assert.equal(lowestFareGroup.airlineCode, "CZ");
   assert.deepEqual(lowestFareGroup.observationIds, ["b-1"]);
   assert.equal(buildChartModel([]).lowestFareGroup, null);
+});
+
+test("filters fares above the maximum while keeping the maximum-price boundary", () => {
+  const capped = filterObservations(observations, { maximumFareCny: 1200 });
+
+  assert.deepEqual(capped.map(({ id }) => id), ["a-1", "b-1"]);
+  assert.deepEqual(filterObservations(observations, { maximumFareCny: "" }), observations);
 });
 
 test("sorts numeric fares in both directions without mutating observations", () => {

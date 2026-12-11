@@ -19,9 +19,10 @@ test("separates the historical minimum, latest day's range, and distinct monitor
     { ...origin, id: "other", captureDate: "2026-11-20", flightNo: "GJ8087", listedFareCny: 5300 },
     { ...origin, id: "tie", travelDate: "2027-02-05", listedFareCny: 1650 },
   ];
-  const summary = getQuoteSummary(rows);
+  const summary = getQuoteSummary(rows, { now: new Date(2026, 10, 20, 12) });
   assert.equal(summary.lowest.id, "old");
   assert.deepEqual(summary.lowestIds, ["old", "tie"]);
+  assert.equal(summary.todayLowest.id, "latest");
   assert.deepEqual(summary.latestRange, { date: "2026-11-20", min: 1900, max: 5300, count: 2 });
   assert.equal(summary.flightCount, 3);
   assert.equal(summary.quoteCount, 4);
@@ -29,7 +30,8 @@ test("separates the historical minimum, latest day's range, and distinct monitor
 
 test("leaves the historical price and latest range absent when no quotes match", () => {
   assert.deepEqual(getQuoteSummary([]), {
-    lowest: null, lowestIds: [], latestRange: null, flightCount: 0, quoteCount: 0,
+    lowest: null, lowestIds: [], todayLowest: null,
+    latestRange: null, flightCount: 0, quoteCount: 0,
   });
 });
 
