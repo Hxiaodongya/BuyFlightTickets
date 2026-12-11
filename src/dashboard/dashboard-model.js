@@ -7,7 +7,7 @@ export function getLocalDate(value = new Date()) {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
 }
 
-export function getQuoteTableView(observations, { captureDate = "today", priceOrder, now = new Date() } = {}) {
+export function getQuoteTableView(observations, { captureDate = "today", priceOrder = "ascending", now = new Date() } = {}) {
   const today = getLocalDate(now);
   const activeDate = captureDate === "today" ? today : captureDate;
   const dates = new Set([today, ...observations.map((row) => row.captureDate)]);
@@ -23,23 +23,20 @@ export function getQuoteTableView(observations, { captureDate = "today", priceOr
   };
 }
 
-export function getQuoteSummary(observations, { now = new Date() } = {}) {
+export function getQuoteSummary(observations, { now = new Date(), planId = "" } = {}) {
   const today = getLocalDate(now);
+  const summaryObservations = planId
+    ? observations.filter((row) => row.planId === planId)
+    : observations;
   let lowest = null;
   let todayLowest = null;
   let latestRange = null;
-  const lowestIds = [];
   const flights = new Set();
-  for (const row of observations) {
+  for (const row of summaryObservations) {
     const { listedFareCny: fare, captureDate: date } = row;
     flights.add(JSON.stringify([row.planId, row.travelDate, row.airlineCode, row.flightNo]));
-    if (!lowest || fare < lowest.listedFareCny) {
+    if (!lowest || fare < lowest.listedFareCny || (fare === lowest.listedFareCny && row.capturedAt > lowest.capturedAt)) {
       lowest = row;
-      lowestIds.length = 0;
-    }
-    if (fare === lowest.listedFareCny) {
-      lowestIds.push(row.id);
-      if (row.capturedAt > lowest.capturedAt) lowest = row;
     }
 
     if (date === today && (
@@ -58,8 +55,8 @@ export function getQuoteSummary(observations, { now = new Date() } = {}) {
     }
   }
   return {
-    lowest, lowestIds, todayLowest,
-    latestRange, flightCount: flights.size, quoteCount: observations.length,
+    lowest, todayLowest,
+    latestRange, flightCount: flights.size, quoteCount: summaryObservations.length,
   };
 }
 

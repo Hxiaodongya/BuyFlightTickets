@@ -38,7 +38,7 @@
     </div>
     <div v-if="selection" class="quote-selection">
       <div class="quote-selection-heading">
-        <p role="status"><strong>{{ selection.key === 'lowest' ? '历史最低价' : `${selection.captureDate} 采集` }}</strong> · {{ formatFare(selection.listedFareCny) }} · 已定位 {{ highlightedIds.size }} 条报价</p>
+        <p role="status"><strong>{{ selection.captureDate }} 采集</strong> · {{ formatFare(selection.listedFareCny) }} · 已定位 {{ highlightedIds.size }} 条报价</p>
         <button type="button" @click="$emit('clear-selection')">清除定位</button>
       </div>
       <ul v-if="selection.key !== 'lowest' && highlightedIds.size > 1" class="quote-selection-list" aria-label="该点包含的航班">
@@ -127,7 +127,7 @@ const props = defineProps({
 });
 const emit = defineEmits(["clear-selection"]);
 
-const priceOrder = ref(null);
+const priceOrder = ref("ascending");
 const captureDate = ref("today");
 const openingQuoteId = ref(null);
 const tableScroll = ref(null);

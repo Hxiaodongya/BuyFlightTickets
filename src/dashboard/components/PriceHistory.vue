@@ -118,23 +118,6 @@
     <div class="history-content">
       <section class="metrics-grid" aria-label="价格概览">
         <article class="metric-card metric-lowest">
-          <h2>历史最低价</h2>
-          <button
-            v-if="summary.lowest && canLocateLowest"
-            type="button"
-            class="metric-value metric-link"
-            aria-controls="history-observations"
-            :aria-pressed="selectedKey === 'lowest'"
-            @click="toggleSelection('lowest')"
-          >{{ formatFare(summary.lowest.listedFareCny) }}<span aria-hidden="true">↘</span></button>
-          <p v-else-if="summary.lowest" class="metric-value">{{ formatFare(summary.lowest.listedFareCny) }}</p>
-          <p v-else class="metric-value">—</p>
-          <p v-if="summary.lowest" class="metric-detail metric-flight">
-            <strong>{{ summary.lowest.flightNo }}</strong> · {{ summary.lowest.travelDate.slice(5) }} 出发 · {{ tripLabel(summary.lowest) }}
-          </p>
-          <p v-else class="metric-detail">暂无符合筛选条件的报价</p>
-        </article>
-        <article class="metric-card metric-lowest">
           <h2>今日最低价</h2>
           <p v-if="summary.todayLowest" class="metric-value">{{ formatFare(summary.todayLowest.listedFareCny) }}</p>
           <p v-else class="metric-value">—</p>
@@ -338,10 +321,7 @@ const maximumFareCny = computed(() => {
 const displayedObservations = computed(() => filterObservations(selectedObservations.value, {
   maximumFareCny: maximumFareCny.value,
 }));
-const summary = computed(() => getQuoteSummary(selectedObservations.value));
-const canLocateLowest = computed(() => summary.value.lowest && (
-  maximumFareCny.value === null || summary.value.lowest.listedFareCny <= maximumFareCny.value
-));
+const summary = computed(() => getQuoteSummary(props.observations, { planId: props.planId }));
 const observationsById = computed(() => new Map(displayedObservations.value.map((row) => [row.id, row])));
 
 const collectionDates = computed(() => props.runs.filter((run) =>
@@ -349,12 +329,7 @@ const collectionDates = computed(() => props.runs.filter((run) =>
 ).map((run) => getLocalDate(run.startedAt)));
 const chartModel = computed(() => buildChartModel(displayedObservations.value, collectionDates.value));
 const priceChart = computed(() => buildPriceChartView(chartModel.value));
-const selection = computed(() => {
-  if (selectedKey.value === "lowest" && canLocateLowest.value) {
-    return { key: "lowest", listedFareCny: summary.value.lowest.listedFareCny, observationIds: summary.value.lowestIds };
-  }
-  return priceChart.value.pointGroups.find(({ key }) => key === selectedKey.value);
-});
+const selection = computed(() => priceChart.value.pointGroups.find(({ key }) => key === selectedKey.value));
 
 watch(selection, (group) => {
   if (!group) selectedKey.value = null;

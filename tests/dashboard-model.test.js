@@ -21,7 +21,6 @@ test("separates the historical minimum, latest day's range, and distinct monitor
   ];
   const summary = getQuoteSummary(rows, { now: new Date(2026, 10, 20, 12) });
   assert.equal(summary.lowest.id, "old");
-  assert.deepEqual(summary.lowestIds, ["old", "tie"]);
   assert.equal(summary.todayLowest.id, "latest");
   assert.deepEqual(summary.latestRange, { date: "2026-11-20", min: 1900, max: 5300, count: 2 });
   assert.equal(summary.flightCount, 3);
@@ -47,7 +46,7 @@ test("summarizes every quote for the active route, independent of dashboard filt
 
 test("leaves the historical price and latest range absent when no quotes match", () => {
   assert.deepEqual(getQuoteSummary([]), {
-    lowest: null, lowestIds: [], todayLowest: null,
+    lowest: null, todayLowest: null,
     latestRange: null, flightCount: 0, quoteCount: 0,
   });
 });

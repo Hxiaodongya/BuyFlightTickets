@@ -76,7 +76,7 @@ button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible { outline: 2
   border-radius: 22px;
   background: #f1f4f7;
 }
-.route-tab, .route-more, .collection-status, .airline-chip, .chart-help, .price-sort-button, .metric-link, .quote-selection button {
+.route-tab, .route-more, .collection-status, .airline-chip, .chart-help, .price-sort-button, .quote-selection button {
   border: 0;
   background: transparent;
   color: inherit;
@@ -179,7 +179,7 @@ button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible { outline: 2
   box-shadow: var(--dashboard-shadow);
 }
 .dashboard-card { padding: 20px var(--dashboard-card-pad); }
-.metrics-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.metrics-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .metric-card { padding: 15px clamp(12px, 2vw, 20px); min-height: 116px; }
 .metric-lowest { background: #fcfffd; border-color: #dcece3; }
 .metric-card h2 { margin: 0 0 7px; color: var(--tracker-muted); font-size: 13px; font-weight: 600; }
@@ -194,9 +194,6 @@ button:focus-visible, a:focus-visible, [tabindex="0"]:focus-visible { outline: 2
   line-height: 1.2;
   overflow-wrap: anywhere;
 }
-.metric-link { display: inline-flex; align-items: baseline; gap: 6px; text-align: start; color: var(--tracker-green-dark); }
-.metric-link > span { font-size: 15px; }
-.metric-link:hover, .metric-link[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 4px; }
 .metric-range { font-size: 18px; line-height: 1.3; white-space: nowrap; }
 .metric-schedule { font-size: clamp(19px, 2.1vw, 26px); line-height: 1.3; }
 .metric-range-separator { color: #637187; margin-inline: 0.15em; }
