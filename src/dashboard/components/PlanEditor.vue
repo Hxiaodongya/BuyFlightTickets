@@ -23,38 +23,24 @@
     >
       <div class="plan-form-grid">
         <el-form-item label="出发地" prop="originCityId">
-          <el-select
-            v-model="form.originCityId"
-            filterable
-            clearable
+          <CityPicker
+            :model-value="form.originCityId"
+            :cities="cities"
+            label="出发地"
             placeholder="选择出发城市"
-            :filter-method="filterCities"
-            @visible-change="onCityPickerVisible"
-          >
-            <el-option
-              v-for="city in filteredCities"
-              :key="city.id"
-              :label="city.name"
-              :value="city.id"
-            />
-          </el-select>
+            :active="visible"
+            @update:model-value="onCityChange('originCityId', $event)"
+          />
         </el-form-item>
         <el-form-item label="到达地" prop="destinationCityId">
-          <el-select
-            v-model="form.destinationCityId"
-            filterable
-            clearable
+          <CityPicker
+            :model-value="form.destinationCityId"
+            :cities="cities"
+            label="到达地"
             placeholder="选择到达城市"
-            :filter-method="filterCities"
-            @visible-change="onCityPickerVisible"
-          >
-            <el-option
-              v-for="city in filteredCities"
-              :key="city.id"
-              :label="city.name"
-              :value="city.id"
-            />
-          </el-select>
+            :active="visible"
+            @update:model-value="onCityChange('destinationCityId', $event)"
+          />
         </el-form-item>
       </div>
 
@@ -105,8 +91,9 @@
 </template>
 
 <script setup>
-import { computed, nextTick, reactive, ref, watch } from "vue";
+import { nextTick, reactive, ref, watch } from "vue";
 import { AIRLINE_NAMES } from "../../shared/domain.js";
+import CityPicker from "./CityPicker.vue";
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -117,7 +104,6 @@ const props = defineProps({
 
 const emit = defineEmits(["save", "cancel"]);
 const formRef = ref();
-const cityQuery = ref("");
 const form = reactive(makeEmptyForm());
 
 function makeEmptyForm() {
@@ -130,16 +116,6 @@ function makeEmptyForm() {
     enabled: true,
   };
 }
-
-const filteredCities = computed(() => {
-  const query = cityQuery.value.trim().toLowerCase();
-  if (!query) {
-    return props.cities;
-  }
-  return props.cities.filter((city) =>
-    city.name.includes(query) || city.pinyin.includes(query),
-  );
-});
 
 const rules = {
   originCityId: [{ required: true, message: "请选择出发城市", trigger: "change" }],
@@ -166,13 +142,10 @@ const rules = {
   collectionTime: [{ required: true, message: "请选择每日采集时间", trigger: "change" }],
 };
 
-function filterCities(query) {
-  cityQuery.value = query;
-}
-
-function onCityPickerVisible(visible) {
-  if (!visible) {
-    cityQuery.value = "";
+function onCityChange(field, cityId) {
+  form[field] = cityId;
+  if (formRef.value) {
+    void formRef.value.validateField(field).catch(() => {});
   }
 }
 
@@ -192,7 +165,6 @@ watch(
           enabled: props.plan.enabled ?? false,
         }
       : {});
-    cityQuery.value = "";
     await nextTick();
     formRef.value?.clearValidate();
   },

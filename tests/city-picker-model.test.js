@@ -24,7 +24,8 @@ test("filters cities by pinyin initial ranges", () => {
   );
 
   assert.ok(selected[0].some((city) => city.name === "北京"));
-  assert.ok(selected[1].some((city) => city.name === "成都"));
+  assert.ok(selected[0].some((city) => city.name === "成都"));
+  assert.ok(selected[1].some((city) => city.name === "哈尔滨"));
   assert.ok(selected[2].some((city) => city.name === "南京"));
   assert.ok(selected[3].some((city) => city.name === "上海"));
   assert.ok(selected[4].some((city) => city.name === "乌鲁木齐"));
