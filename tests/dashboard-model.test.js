@@ -28,6 +28,23 @@ test("separates the historical minimum, latest day's range, and distinct monitor
   assert.equal(summary.quoteCount, 4);
 });
 
+test("summarizes every quote for the active route, independent of dashboard filters", () => {
+  const rows = [
+    { ...origin, id: "old-route-quote", listedFareCny: 1200 },
+    { ...origin, id: "today-route-quote", captureDate: "2026-12-11", capturedAt: "2026-12-11T01:00:00Z", listedFareCny: 1700 },
+    { ...origin, id: "today-route-quote-2", captureDate: "2026-12-11", capturedAt: "2026-12-11T02:00:00Z", flightNo: "GJ8087", listedFareCny: 2300 },
+    { ...origin, id: "other-route-quote", planId: "pek-pvg", captureDate: "2026-12-11", listedFareCny: 800 },
+  ];
+
+  const summary = getQuoteSummary(rows, { planId: "hgh-cgq", now: new Date(2026, 11, 11, 12) });
+
+  assert.equal(summary.lowest.id, "old-route-quote");
+  assert.equal(summary.todayLowest.id, "today-route-quote");
+  assert.deepEqual(summary.latestRange, { date: "2026-12-11", min: 1700, max: 2300, count: 2 });
+  assert.equal(summary.flightCount, 2);
+  assert.equal(summary.quoteCount, 3);
+});
+
 test("leaves the historical price and latest range absent when no quotes match", () => {
   assert.deepEqual(getQuoteSummary([]), {
     lowest: null, lowestIds: [], todayLowest: null,
@@ -39,7 +56,7 @@ test("shows today's collection date by default and exports earlier quotes in the
   const older = { ...origin, id: "older", listedFareCny: 1400 };
   const today = { ...origin, id: "today", captureDate: "2026-11-20", listedFareCny: 1900 };
   const now = new Date(2026, 10, 20, 0, 15);
-  const view = getQuoteTableView([today, older], { now, priceOrder: "ascending" });
+  const view = getQuoteTableView([today, older], { now });
 
   assert.equal(view.captureDate, "2026-11-20");
   assert.deepEqual(view.captureDates, ["2026-11-20", "2026-11-19"]);
