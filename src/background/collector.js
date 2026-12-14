@@ -1,9 +1,10 @@
-import { buildQuoteSearchUrl, buildSichuanAirResultUrl } from "../collectors/airline-config.js";
+import { buildChengduAirResultUrl, buildQuoteSearchUrl, buildSichuanAirResultUrl } from "../collectors/airline-config.js";
 import { findCityByAirportCode, getCityById } from "../shared/cities.js";
-import { normalizeObservations } from "../shared/domain.js";
+import { AIRLINE_NAMES, normalizeObservations } from "../shared/domain.js";
 
 const VERIFICATION_KEY = "pausedCollection";
 const HAINAN_COLLECTION_TIMEOUT_MS = 120_000;
+const DONGHAI_AIR_HOME_URL = "https://www.donghaiair.cn/html/index/index.html";
 
 function createId() {
   if (typeof globalThis.crypto?.randomUUID === "function") {
@@ -79,6 +80,40 @@ function isHainanAirResultUrl(value) {
     const url = new URL(value);
     return url.origin === "https://new.hnair.com" &&
       url.pathname === "/hainanair/ibe/air/searchResults.do";
+  } catch {
+    return false;
+  }
+}
+
+function isChengduAirResultUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.origin === "https://www.cdal.com.cn" &&
+      url.pathname === "/stdair/searchResults/searchResultsOnewayTSDF";
+  } catch {
+    return false;
+  }
+}
+
+function isDonghaiAirOrigin(origin) {
+  return origin === "https://www.donghaiair.cn" || origin === "https://donghaiair.cn";
+}
+
+function isDonghaiAirHomeUrl(value) {
+  try {
+    const url = new URL(value);
+    return isDonghaiAirOrigin(url.origin) &&
+      ["/", "/html/index", "/html/index/", "/html/index/index.html"].includes(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function isDonghaiAirResultUrl(value) {
+  try {
+    const url = new URL(value);
+    return isDonghaiAirOrigin(url.origin) &&
+      url.pathname === "/html/booking-manage/choose-flight-two.html";
   } catch {
     return false;
   }
@@ -286,6 +321,109 @@ export async function openSichuanAirQuoteSearch(tabsApi, quote, timeoutMs = 45_0
   return response;
 }
 
+async function waitForChengduAirResultTab(tabsApi, tabId, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  do {
+    const tab = await tabsApi.get(tabId);
+    if (tab.status === "complete" && isChengduAirResultUrl(tab.url)) return tab;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  } while (Date.now() < deadline);
+  throw new Error("成都航空官网未跳转到航班查询结果");
+}
+
+async function submitChengduAirSearch(tabsApi, tab, request, timeoutMs) {
+  if (typeof tabsApi.update === "function") {
+    await tabsApi.update(tab.id, { active: true });
+  }
+  const response = await withTimeout(sendToAirlineFrame(tabsApi, tab.id, {
+    type: "SUBMIT_CHENGDU_AIR_SEARCH",
+    searchUrl: request.searchUrl,
+    originName: request.plan?.originCityName ?? request.originName,
+    destinationName: request.plan?.destinationCityName ?? request.destinationName,
+  }), timeoutMs, "成都航空提交查询");
+  if (response?.pauseReason || !response?.submitted) return { response };
+
+  const resultTab = await waitForChengduAirResultTab(tabsApi, tab.id, timeoutMs);
+  if (typeof tabsApi.update === "function") {
+    await tabsApi.update(resultTab.id, { active: true });
+  }
+  return { response, resultTab };
+}
+
+async function checkChengduAirResult(tabsApi, tab, request, timeoutMs) {
+  return withTimeout(sendToAirlineFrame(tabsApi, tab.id, {
+    type: "CHECK_CHENGDU_AIR_RESULT",
+    resultUrl: request.resultUrl,
+    travelDate: request.travelDate,
+    plan: request.plan,
+  }), timeoutMs, "成都航空结果页检查");
+}
+
+export async function openChengduAirQuoteSearch(tabsApi, quote, timeoutMs = 45_000) {
+  const searchUrl = quote?.airlineCode === "EU" ? buildQuoteSearchUrl(quote) : null;
+  if (!searchUrl) throw new Error("成都航空报价缺少可查询的航线或出行日期");
+
+  const tab = await tabsApi.create({ url: searchUrl, active: true });
+  if (tab?.id == null) throw new Error("无法打开成都航空查询标签页");
+  await waitForTabComplete(tabsApi, tab, timeoutMs);
+  const request = {
+    searchUrl,
+    resultUrl: buildChengduAirResultUrl(searchUrl),
+    travelDate: quote.travelDate,
+    plan: {
+      originCityName: getCityById(quote.originCityId)?.name ?? findCityByAirportCode(quote.originCode)?.name,
+      destinationCityName: getCityById(quote.destinationCityId)?.name ?? findCityByAirportCode(quote.destinationCode)?.name,
+    },
+  };
+  const submission = await submitChengduAirSearch(tabsApi, tab, request, timeoutMs);
+  if (submission.response?.pauseReason) return submission.response;
+  if (!submission.response?.submitted || !submission.resultTab) {
+    throw new Error(submission.response?.error || "成都航空没有确认查询");
+  }
+
+  const result = await checkChengduAirResult(tabsApi, submission.resultTab, request, timeoutMs);
+  if (!result?.submitted && !result?.pauseReason) {
+    throw new Error(result?.error || "成都航空未进入指定航线和日期的查询结果");
+  }
+  return result;
+}
+
+async function waitForDonghaiAirResultTab(tabsApi, tabId, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  do {
+    const tab = await tabsApi.get(tabId);
+    if (tab.status === "complete" && isDonghaiAirResultUrl(tab.url)) return tab;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  } while (Date.now() < deadline);
+  throw new Error("东海航空官网未跳转到航班查询结果");
+}
+
+async function submitDonghaiAirSearch(tabsApi, tab, resultUrl, timeoutMs) {
+  const response = await withTimeout(sendToAirlineFrame(tabsApi, tab.id, {
+    type: "SUBMIT_DONGHAI_AIR_SEARCH",
+    resultUrl,
+  }), timeoutMs, "东海航空提交查询");
+  if (response?.pauseReason || !response?.submitted) return { response };
+
+  const resultTab = await waitForDonghaiAirResultTab(tabsApi, tab.id, timeoutMs);
+  return { response, resultTab };
+}
+
+export async function openDonghaiAirQuoteSearch(tabsApi, quote, timeoutMs = 45_000) {
+  const resultUrl = quote?.airlineCode === "DZ" ? buildQuoteSearchUrl(quote) : null;
+  if (!resultUrl) throw new Error("东海航空报价缺少可查询的航线或出行日期");
+
+  const tab = await tabsApi.create({ url: DONGHAI_AIR_HOME_URL, active: true });
+  if (tab?.id == null) throw new Error("无法打开东海航空查询标签页");
+  await waitForTabComplete(tabsApi, tab, timeoutMs);
+  const submission = await submitDonghaiAirSearch(tabsApi, tab, resultUrl, timeoutMs);
+  if (submission.response?.pauseReason) return submission.response;
+  if (!submission.response?.submitted || !submission.resultTab) {
+    throw new Error(submission.response?.error || "东海航空未进入指定航线和日期的查询结果");
+  }
+  return { submitted: true };
+}
+
 function createRuntimeResultWaiter(runtimeApi, requestId, airlineCode, timeoutMs) {
   if (!runtimeApi?.onMessage) {
     return null;
@@ -442,7 +580,7 @@ export function createCollector({
     const watch = {
       requestId, airlineCode, searchUrl,
       ...(resultUrl ? { resultUrl, travelDate } : {}),
-      ...(airlineCode === "HU" ? { travelDate, plan: request.plan } : {}),
+      ...(airlineCode === "HU" || airlineCode === "EU" || airlineCode === "GS" || airlineCode === "9C" ? { travelDate, plan: request.plan } : {}),
     };
     const checkpoint = { runId: run.id, taskIndex, tabId, plans, watch };
     if (retryTaskIndexes) checkpoint.retryTaskIndexes = retryTaskIndexes;
@@ -464,7 +602,7 @@ export function createCollector({
       : null;
     try {
       const response = await withTimeout(
-        request.airlineCode === "GJ" || request.airlineCode === "3U" || request.airlineCode === "HU"
+        ["GJ", "3U", "HU", "EU", "DZ", "GS", "ZH", "9C", "G5"].includes(request.airlineCode)
           ? sendToAirlineFrame(tabsApi, tabId, request)
           : tabsApi.sendMessage(tabId, request),
         responseTimeoutMs,
@@ -510,8 +648,8 @@ export function createCollector({
       if (!adapter?.buildSearchUrl) {
         throw new Error(`No collector is available for ${task.airlineCode}`);
       }
-      if (retryTaskIndexes && task.airlineCode === "3U") {
-        const routes = adapter.buildSearchRoutes?.({ plan }) ?? [];
+      if (retryTaskIndexes && adapter.buildSearchRoutes) {
+        const routes = adapter.buildSearchRoutes({ plan }) ?? [];
         if (!routes.includes(task.airportRoute)) {
           throw new Error("失败任务的机场组合已不在当前查询计划中，无法补采");
         }
@@ -530,8 +668,9 @@ export function createCollector({
       const existingHainanResultTab = tabId == null && task.airlineCode === "HU"
         ? await findHainanAirResultTab(tabsApi)
         : null;
+      const initialUrl = task.airlineCode === "DZ" ? DONGHAI_AIR_HOME_URL : searchUrl;
       const tab = tabId == null
-        ? existingHainanResultTab ?? await tabsApi.create({ url: searchUrl, active: false })
+        ? existingHainanResultTab ?? await tabsApi.create({ url: initialUrl, active: task.airlineCode === "EU" })
         : await getRetainedTab(tabId);
       tabId = tab?.id;
       if (tabId == null) {
@@ -549,10 +688,18 @@ export function createCollector({
         trigger: retryTaskIndexes ? "manual" : run.trigger,
       };
       if (task.airlineCode === "3U") request.resultUrl = buildSichuanAirResultUrl(searchUrl);
+      if (task.airlineCode === "EU") request.resultUrl = buildChengduAirResultUrl(searchUrl);
       let response;
       try {
-        const loadedTab = await waitForTabComplete(tabsApi, tab, taskTimeoutMs);
-        const issue = request.resultUrl ? await reachSichuanAirBooking(tabsApi, loadedTab, request, timeoutMs) : null;
+        const loadedTab = task.airlineCode === "G5"
+          ? await waitForTabComplete(tabsApi, tab, Math.min(taskTimeoutMs, 8_000)).catch((error) => {
+              if (error?.message === "Airline page load timed out") return tab;
+              throw error;
+            })
+          : await waitForTabComplete(tabsApi, tab, taskTimeoutMs);
+        const issue = task.airlineCode === "3U"
+          ? await reachSichuanAirBooking(tabsApi, loadedTab, request, timeoutMs)
+          : null;
         if (issue) {
           response = { type: "COLLECTION_PAUSED", requestId, airlineCode: task.airlineCode, reason: issue.pauseReason };
         } else if (task.airlineCode === "HU" && isHainanAirResultUrl(loadedTab.url)) {
@@ -594,6 +741,43 @@ export function createCollector({
             tabId = submission.resultTab.id;
             response = await requestResult(tabId, request, adapter, taskTimeoutMs);
           }
+        } else if (task.airlineCode === "EU" && isChengduAirResultUrl(loadedTab.url)) {
+          if (typeof tabsApi.update === "function") await tabsApi.update(tabId, { active: true });
+          const check = await checkChengduAirResult(tabsApi, loadedTab, request, taskTimeoutMs);
+          if (check?.pauseReason) {
+            response = { type: "COLLECTION_PAUSED", requestId, airlineCode: task.airlineCode, reason: check.pauseReason };
+          } else if (!check?.submitted) {
+            throw new Error(check?.error || "成都航空结果页与本次查询不匹配");
+          } else {
+            response = await requestResult(tabId, request, adapter, taskTimeoutMs);
+          }
+        } else if (task.airlineCode === "EU") {
+          await openTab(tabId).catch(() => {});
+          const submission = await submitChengduAirSearch(tabsApi, loadedTab, request, taskTimeoutMs);
+          if (submission.response?.pauseReason) {
+            response = {
+              type: "COLLECTION_PAUSED", requestId, airlineCode: task.airlineCode,
+              reason: submission.response.pauseReason,
+            };
+          } else if (!submission.response?.submitted || !submission.resultTab) {
+            throw new Error(submission.response?.error || "成都航空没有确认查询");
+          } else {
+            tabId = submission.resultTab.id;
+            response = await requestResult(tabId, request, adapter, taskTimeoutMs);
+          }
+        } else if (task.airlineCode === "DZ" && !isDonghaiAirResultUrl(loadedTab.url)) {
+          const submission = await submitDonghaiAirSearch(tabsApi, loadedTab, searchUrl, taskTimeoutMs);
+          if (submission.response?.pauseReason) {
+            response = {
+              type: "COLLECTION_PAUSED", requestId, airlineCode: task.airlineCode,
+              reason: submission.response.pauseReason,
+            };
+          } else if (!submission.response?.submitted || !submission.resultTab) {
+            throw new Error(submission.response?.error || "东海航空没有确认查询");
+          } else {
+            tabId = submission.resultTab.id;
+            response = await requestResult(tabId, request, adapter, taskTimeoutMs);
+          }
         } else {
           response = await requestResult(tabId, request, adapter);
         }
@@ -606,7 +790,8 @@ export function createCollector({
         keepTab = true;
         return;
       }
-      const needsVerification = response?.type === "COLLECTION_PAUSED" && response.reason === "human-verification";
+      const pauseReason = response?.type === "COLLECTION_PAUSED" ? response.reason : null;
+      const needsVerification = ["human-verification", "login-required"].includes(pauseReason);
       if (
         (!needsVerification && response?.type !== "COLLECTION_RESULT") ||
         response.requestId !== requestId ||
@@ -616,7 +801,10 @@ export function createCollector({
       }
 
       if (needsVerification) {
-        await pauseForVerification(run, task, tabId, plans, request, { retryTaskIndexes });
+        const message = pauseReason === "login-required"
+          ? `请在原${AIRLINE_NAMES[task.airlineCode] ?? "航司"}标签页完成登录。`
+          : undefined;
+        await pauseForVerification(run, task, tabId, plans, request, { message, retryTaskIndexes });
         keepTab = true;
         return;
       }
@@ -808,6 +996,27 @@ export function createCollector({
     });
   }
 
+  async function resumeFromDonghaiLogin(message, sender) {
+    if (actionInProgress) return { accepted: false, retry: true };
+
+    return withRunLock(async () => {
+      const paused = await findVerificationForSender(sender);
+      const watch = paused?.checkpoint.watch;
+      if (
+        !watch ||
+        watch.airlineCode !== "DZ" ||
+        message?.airlineCode !== "DZ" ||
+        message?.requestId !== watch.requestId ||
+        !isDonghaiAirHomeUrl(sender.url)
+      ) {
+        return { accepted: false };
+      }
+
+      await runAndRecord(paused.run, paused.checkpoint);
+      return { accepted: true };
+    });
+  }
+
   function retryRun(runId, { taskIndex, all = false }) {
     return withRunLock(async () => {
       if (await findPausedRun()) {
@@ -874,6 +1083,7 @@ export function createCollector({
     resumeRun: (runId, taskIndex) => actOnVerification(runId, taskIndex, "resume"),
     skipVerificationTask: (runId, taskIndex) => actOnVerification(runId, taskIndex, "skip"),
     resumeFromVerifiedResults,
+    resumeFromDonghaiLogin,
 
     async getVerificationWatch(sender) {
       return (await findVerificationForSender(sender))?.checkpoint.watch ?? null;

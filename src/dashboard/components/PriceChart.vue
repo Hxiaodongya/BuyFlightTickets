@@ -67,7 +67,11 @@
       </div>
       <div v-for="row in previewRows" :key="row.id" class="chart-tooltip-row">
         <span class="airline-dot" :style="{ '--airline-color': airlineColor(row.airlineCode) }" aria-hidden="true"></span>
-        <span><strong>{{ row.flightNo }}</strong><small>{{ row.airlineName || AIRLINE_NAMES[row.airlineCode] || row.airlineCode }} · {{ row.travelDate.slice(5) }} 出发</small></span>
+        <span>
+          <strong>{{ row.flightNo }}</strong>
+          <small>{{ row.airlineName || AIRLINE_NAMES[row.airlineCode] || row.airlineCode }} · {{ row.travelDate.slice(5) }} 出发</small>
+          <small v-if="row.fareProduct">{{ row.fareProduct }}</small>
+        </span>
         <strong class="chart-tooltip-price">{{ formatFare(row.listedFareCny) }}</strong>
       </div>
       <div v-if="preview.observationIds.length > previewRows.length" class="chart-tooltip-more">
@@ -93,7 +97,7 @@ const chartFrame = ref(null);
 const width = ref(1000);
 const previewKey = ref(null);
 let dismissTimer;
-const shortAirlineNames = { CA: "国航", CZ: "南航", GJ: "长龙", "3U": "川航", MF: "厦航", HU: "海航" };
+const shortAirlineNames = { CA: "国航", CZ: "南航", MU: "东航", EU: "成都", GJ: "长龙", "3U": "川航", MF: "厦航", HU: "海航", DZ: "东海", GS: "天航", ZH: "深航", "9C": "春秋", G5: "华夏" };
 const lanes = [0, -1, 1, -2, 2];
 
 watch(chartFrame, (frame, _previous, onCleanup) => {
@@ -156,7 +160,7 @@ const layout = computed(() => {
 
 const chartLabel = computed(() => props.chart.mode === "distribution" ? "按航司展示的票价分布" : "按采集日期展示的票价趋势");
 const preview = computed(() => layout.value.groups.find(({ key }) => key === previewKey.value));
-const previewRows = computed(() => (preview.value?.observationIds ?? []).slice(0, 3).map((id) => props.rows.get(id)).filter(Boolean));
+const previewRows = computed(() => (preview.value?.observationIds ?? []).slice(0, 6).map((id) => props.rows.get(id)).filter(Boolean));
 
 function pointLabel(group) {
   const description = `${group.captureDate} 采集，${formatFare(group.listedFareCny)}`;

@@ -58,12 +58,12 @@ test("quote CSV retains input order, preserves Chinese, and escapes spreadsheet 
     },
     { ...quote, flightNo: " =1+1", airlineName: '长,龙"航空', stopCount: 1 },
   ]);
-  assert.ok(csv.startsWith("\uFEFF出发城市,到达城市,航司,航班号"));
+  assert.ok(csv.startsWith("\uFEFF出发城市,到达城市,航司,航班号,舱位产品"));
   assert.match(csv, /起飞日期与时间,到达日期与时间,是否经停,总用时,采集日期/);
   assert.match(csv, /价格（CNY，未含税费）\r\n/);
   assert.deepEqual(csv.split("\r\n").slice(1, 3), [
-    "杭州,长春,长龙航空,GJ8567,2027-02-04 23:00,2027-02-05 03:25,经停·潍坊,4时25分,2026-11-20,1780",
-    `杭州,长春,"长,龙""航空",' =1+1,2027-02-04,,,,2026-11-20,1650`,
+    "杭州,长春,长龙航空,GJ8567,,2027-02-04 23:00,2027-02-05 03:25,经停·潍坊,4时25分,2026-11-20,1780",
+    `杭州,长春,"长,龙""航空",' =1+1,,2027-02-04,,,,2026-11-20,1650`,
   ]);
 });
 

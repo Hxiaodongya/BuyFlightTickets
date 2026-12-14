@@ -3,10 +3,17 @@ import { findCityByAirportCode, getCityById } from "./cities.js";
 export const AIRLINE_NAMES = Object.freeze({
   CA: "中国国际航空",
   CZ: "中国南方航空",
+  MU: "中国东方航空",
+  EU: "成都航空",
   GJ: "长龙航空",
   "3U": "四川航空",
   MF: "厦门航空",
   HU: "海南航空",
+  DZ: "东海航空",
+  GS: "天津航空",
+  ZH: "深圳航空",
+  "9C": "春秋航空",
+  G5: "华夏航空",
 });
 
 export function isValidDate(value) {

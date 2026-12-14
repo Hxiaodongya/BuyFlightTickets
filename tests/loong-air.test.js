@@ -123,6 +123,7 @@ test("reads the dates, elapsed time, and same-flight stopover from the Loong Air
 async function createPage({
   challenge = "",
   challengeAfterSubmit = "",
+  homeNotice = "",
   resultNotice = "",
   missingDestination = false,
   emptyFirstOriginLookup = false,
@@ -233,7 +234,7 @@ async function createPage({
       get activeElement() { return activeElement; },
       body: {
         get innerText() {
-          return ["长龙航空机票预订", location.hash === resultHash ? resultNotice : "", challenge].join("\n");
+          return ["长龙航空机票预订", location.hash === resultHash ? resultNotice : homeNotice, challenge].join("\n");
         },
       },
       querySelector(selector) {
@@ -326,6 +327,41 @@ test("collects Loong Air economy fares while the anti-fraud travel notice stays 
   const response = await page.request();
   assert.equal(response.type, "COLLECTION_RESULT");
   assert.deepEqual(response.rows.map(({ flightNo, listedFareCny }) => [flightNo, listedFareCny]), expected);
+});
+
+test("submits the Loong Air search even when the homepage contains no-flight promo text", async () => {
+  const page = await createPage({
+    homeNotice: "特价机票推荐\n暂无航班",
+  });
+  const response = await page.request();
+  assert.equal(response.type, "COLLECTION_RESULT");
+  assert.equal(response.error, undefined);
+  assert.deepEqual(page.actions, ["type:HGH", "select:HGH", "type:CGQ", "select:CGQ", `date:${travelDate}`, "submit"]);
+  assert.equal(page.location.hash, resultHash);
+  assert.equal(response.rows[0].flightNo, "GJ8851");
+});
+
+test("reports no Loong Air flights instead of pausing on an anti-fraud code reminder", async () => {
+  const page = await createPage({
+    resultNotice: "长龙航空提醒：谨防冒充客服以退改签为由索要验证码。\n暂无航班",
+    cards: [],
+  });
+  const response = await page.request();
+  assert.equal(response.type, "COLLECTION_RESULT");
+  assert.notEqual(response.type, "COLLECTION_PAUSED");
+  assert.equal(page.actions.includes("submit"), true);
+  assert.match(response.error, /没有可展示的航班/);
+});
+
+test("pauses for verification even if the Loong Air result page also mentions no flights", async () => {
+  const page = await createPage({
+    resultNotice: "暂无航班",
+    challengeAfterSubmit: "请输入验证码",
+    cards: [],
+  });
+  const response = await page.request();
+  assert.equal(response.type, "COLLECTION_PAUSED");
+  assert.equal(response.reason, "human-verification");
 });
 
 test("collects all Loong Air fares while the finished loading mask fades out", async () => {

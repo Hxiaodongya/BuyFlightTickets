@@ -3,6 +3,11 @@ import { isValidDate } from "../shared/domain.js";
 
 const sichuanAirHome = "https://www.sichuanair.com";
 const sichuanAirBooking = "https://flights.sichuanair.com";
+const chengduAirHome = "https://www.cdal.com.cn/stdair/homepage";
+const chengduAirResults = "https://www.cdal.com.cn/stdair/searchResults/searchResultsOnewayTSDF";
+const tianjinAirResults = "https://www.tianjin-air.com/flights/results";
+const shenzhenAirResults = "https://www.shenzhenair.com/szair_B2C/flightsearch.action";
+const chinaExpressResults = "https://www.chinaexpressair.com/b2cweb/flightQuery";
 const airportRoutePattern = /^[A-Z]{3}-[A-Z]{3}$/;
 
 function getRouteCities(plan) {
@@ -24,6 +29,7 @@ function getCitySearchLocation(city) {
     routeCode: city.cityCode,
     cityCode: city.cityCode,
     airportRange: getCityAirports(city),
+    cityName: city.name,
   };
 }
 
@@ -39,7 +45,12 @@ function getQuoteSearchLocation(cityId, legacyCode) {
     return getCitySearchLocation(matchingCity);
   }
 
-  return { routeCode: code, cityCode: matchingCity?.cityCode ?? code, airportRange: code };
+  return {
+    routeCode: code,
+    cityCode: matchingCity?.cityCode ?? code,
+    airportRange: code,
+    cityName: matchingCity?.name,
+  };
 }
 
 function createAirlineAdapter(buildRouteSearchUrl) {
@@ -74,6 +85,46 @@ function buildSichuanAirSearchUrl(route, travelDate) {
   return url.href;
 }
 
+function buildChinaEasternSearchUrl({ origin, destination, travelDate }) {
+  if (!isValidDate(travelDate)) return null;
+  const airportList = (location) => location.airportRange.replaceAll("-", ",");
+  if (![origin, destination].every((location) => /^[A-Z]{3}(?:-[A-Z]{3})*$/.test(location.airportRange))) {
+    return null;
+  }
+  const route = `${airportList(origin)}-${airportList(destination)}`;
+  return `https://www.ceair.com/zh/cny/shopping/oneway/${route}/${travelDate}`;
+}
+
+function buildChengduAirSearchUrl({ origin, destination, travelDate }) {
+  if (!isValidDate(travelDate) || ![origin.cityCode, destination.cityCode].every((code) => /^[A-Z]{3}$/.test(code))) {
+    return null;
+  }
+  if (origin.cityCode === destination.cityCode) return null;
+
+  const url = new URL(chengduAirHome);
+  url.search = new URLSearchParams({
+    flightTrackerFrom: origin.cityCode,
+    flightTrackerTo: destination.cityCode,
+    flightTrackerDate: travelDate,
+  }).toString();
+  return url.href;
+}
+
+export function buildChengduAirResultUrl(searchUrl) {
+  const url = new URL(searchUrl);
+  const from = url.searchParams.get("flightTrackerFrom");
+  const to = url.searchParams.get("flightTrackerTo");
+  const travelDate = url.searchParams.get("flightTrackerDate");
+  if (
+    url.origin !== "https://www.cdal.com.cn" || url.pathname !== "/stdair/homepage" ||
+    !/^[A-Z]{3}$/.test(from ?? "") || !/^[A-Z]{3}$/.test(to ?? "") || from === to ||
+    !isValidDate(travelDate)
+  ) {
+    throw new Error("成都航空缺少有效的航线或出行日期");
+  }
+  return chengduAirResults;
+}
+
 export function buildSichuanAirResultUrl(searchUrl) {
   const url = new URL(searchUrl);
   const route = `${url.searchParams.get("flightTrackerFrom")}-${url.searchParams.get("flightTrackerTo")}`;
@@ -98,6 +149,131 @@ function getSichuanAirSourceRoute(sourceUrl) {
   }
 }
 
+function buildTianjinAirSearchUrl(route, travelDate) {
+  if (!airportRoutePattern.test(route) || !isValidDate(travelDate)) return null;
+  const compactDate = travelDate.slice(2).replaceAll("-", "");
+  return `${tianjinAirResults}/${route}-${compactDate}-100-0`;
+}
+
+function getTianjinAirSearchRoutes({ plan }) {
+  const { origin, destination } = getRouteCities(plan);
+  return airportRoutes(getCitySearchLocation(origin), getCitySearchLocation(destination));
+}
+
+function getTianjinAirSourceRoute(sourceUrl) {
+  try {
+    const url = new URL(sourceUrl);
+    if (url.origin !== "https://www.tianjin-air.com") return null;
+    return url.pathname.match(/^\/flights\/results\/([a-z]{3}-[a-z]{3})-\d{6}-100-0$/i)?.[1].toUpperCase() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function buildShenzhenAirSearchUrl(route, travelDate) {
+  if (!airportRoutePattern.test(route) || !isValidDate(travelDate)) return null;
+  const [orgCityCode, dstCityCode] = route.split("-");
+  const url = new URL(shenzhenAirResults);
+  url.search = new URLSearchParams({
+    orgCityCode,
+    dstCityCode,
+    orgDate: travelDate,
+    hcType: "DC",
+  }).toString();
+  return url.href;
+}
+
+function getShenzhenAirSearchRoutes({ plan }) {
+  const { origin, destination } = getRouteCities(plan);
+  return airportRoutes(getCitySearchLocation(origin), getCitySearchLocation(destination));
+}
+
+function getShenzhenAirSourceRoute(sourceUrl) {
+  try {
+    const url = new URL(sourceUrl);
+    if (url.origin !== "https://www.shenzhenair.com" || url.pathname !== "/szair_B2C/flightsearch.action") {
+      return null;
+    }
+    const from = String(url.searchParams.get("orgCityCode") ?? "").trim().toUpperCase();
+    const to = String(url.searchParams.get("dstCityCode") ?? "").trim().toUpperCase();
+    const route = `${from}-${to}`;
+    return airportRoutePattern.test(route) ? route : null;
+  } catch {
+    return null;
+  }
+}
+
+function buildChinaExpressSearchUrl(route, travelDate, originName, destinationName) {
+  if (!airportRoutePattern.test(route) || !isValidDate(travelDate)) return null;
+  const [cityBegin, cityEnd] = route.split("-");
+  const url = new URL(chinaExpressResults);
+  url.search = new URLSearchParams({
+    from: "home",
+    singleOrNot: "1",
+    cityBeginName: originName || findCityByAirportCode(cityBegin)?.name || cityBegin,
+    trainBegin: "undefined",
+    cityBegin,
+    cityEndName: destinationName || findCityByAirportCode(cityEnd)?.name || cityEnd,
+    trainEnd: "undefined",
+    cityEnd,
+    leaveDate: travelDate,
+    adultCount: "1",
+    childCount: "0",
+    babyCount: "0",
+    gmCount: "0",
+    jcCount: "0",
+    gpCount: "0",
+  }).toString();
+  return url.href;
+}
+
+function getChinaExpressSearchRoutes({ plan }) {
+  const { origin, destination } = getRouteCities(plan);
+  return airportRoutes(getCitySearchLocation(origin), getCitySearchLocation(destination));
+}
+
+function getChinaExpressSourceRoute(sourceUrl) {
+  try {
+    const url = new URL(sourceUrl);
+    if (url.origin !== "https://www.chinaexpressair.com" || url.pathname !== "/b2cweb/flightQuery") {
+      return null;
+    }
+    const from = String(url.searchParams.get("cityBegin") ?? "").trim().toUpperCase();
+    const to = String(url.searchParams.get("cityEnd") ?? "").trim().toUpperCase();
+    const route = `${from}-${to}`;
+    return airportRoutePattern.test(route) ? route : null;
+  } catch {
+    return null;
+  }
+}
+
+function buildSpringAirSearchUrl({ origin, destination, travelDate }) {
+  if (!isValidDate(travelDate) || ![origin.cityCode, destination.cityCode].every((code) => /^[A-Z]{3}$/.test(code))) {
+    return null;
+  }
+  if (origin.cityCode === destination.cityCode) return null;
+
+  const url = new URL(`https://flights.ch.com/${origin.cityCode}-${destination.cityCode}.html`);
+  const params = new URLSearchParams();
+  if (origin.cityName) params.set("Departure", origin.cityName);
+  if (destination.cityName) params.set("Arrival", destination.cityName);
+  params.set("FDate", travelDate);
+  params.set("DepartCityCode", "");
+  params.set("ArriveCityCode", "");
+  params.set("IsSearchDepAirport", "false");
+  params.set("IsSearchArrAirport", "false");
+  params.set("isOnlyZf", "false");
+  params.set("ANum", "1");
+  params.set("CNum", "0");
+  params.set("INum", "0");
+  params.set("IfRet", "false");
+  params.set("SType", "01");
+  params.set("MType", "0");
+  params.set("IsNew", "1");
+  url.search = params.toString();
+  return url.href;
+}
+
 export const airlineAdapters = Object.freeze({
   CA: createAirlineAdapter(({ origin, destination, travelDate }) => {
     const route = `${origin.routeCode.toLowerCase()}-${destination.routeCode.toLowerCase()}`;
@@ -119,6 +295,8 @@ export const airlineAdapters = Object.freeze({
     }).toString();
     return url.href;
   }),
+  MU: createAirlineAdapter(buildChinaEasternSearchUrl),
+  EU: createAirlineAdapter(buildChengduAirSearchUrl),
   MF: createAirlineAdapter(({ origin, destination, travelDate }) => {
     const url = new URL("https://www.xiamenair.com/zh-cn/nticket.html");
     url.search = new URLSearchParams({
@@ -151,6 +329,25 @@ export const airlineAdapters = Object.freeze({
     }).toString();
     return url.href;
   }),
+  DZ: createAirlineAdapter(({ origin, destination, travelDate }) => {
+    if (!origin.cityName || !destination.cityName) return null;
+    const url = new URL("https://www.donghaiair.cn/html/booking-manage/choose-flight-two.html");
+    url.search = new URLSearchParams({
+      flightType: "1",
+      orgCode: origin.routeCode,
+      destCode: destination.routeCode,
+      starCity: origin.cityName,
+      arrviceCity: destination.cityName,
+      departureDateStr: travelDate,
+      adult: "1",
+      child: "0",
+      infant: "0",
+      airCode: "DZ",
+      direct: "true",
+      noneStop: "true",
+    }).toString();
+    return url.href;
+  }),
   GJ: createAirlineAdapter(({ origin, destination, travelDate }) => {
     const url = new URL("https://www.loongair.cn/#/web/home");
     url.search = new URLSearchParams({
@@ -169,6 +366,47 @@ export const airlineAdapters = Object.freeze({
       const routes = airportRoutes(origin, destination);
       const sourceRoute = getSichuanAirSourceRoute(sourceUrl);
       return buildSichuanAirSearchUrl(routes.includes(sourceRoute) ? sourceRoute : routes[0], travelDate);
+    },
+  }),
+  GS: Object.freeze({
+    buildSearchRoutes: getTianjinAirSearchRoutes,
+    buildSearchUrl({ plan, travelDate, airportRoute }) {
+      return buildTianjinAirSearchUrl(airportRoute ?? getTianjinAirSearchRoutes({ plan })[0], travelDate);
+    },
+    buildRouteSearchUrl({ origin, destination, travelDate, sourceUrl }) {
+      const routes = airportRoutes(origin, destination);
+      const sourceRoute = getTianjinAirSourceRoute(sourceUrl);
+      return buildTianjinAirSearchUrl(routes.includes(sourceRoute) ? sourceRoute : routes[0], travelDate);
+    },
+  }),
+  ZH: Object.freeze({
+    buildSearchRoutes: getShenzhenAirSearchRoutes,
+    buildSearchUrl({ plan, travelDate, airportRoute }) {
+      return buildShenzhenAirSearchUrl(airportRoute ?? getShenzhenAirSearchRoutes({ plan })[0], travelDate);
+    },
+    buildRouteSearchUrl({ origin, destination, travelDate, sourceUrl }) {
+      const routes = airportRoutes(origin, destination);
+      const sourceRoute = getShenzhenAirSourceRoute(sourceUrl);
+      return buildShenzhenAirSearchUrl(routes.includes(sourceRoute) ? sourceRoute : routes[0], travelDate);
+    },
+  }),
+  "9C": createAirlineAdapter(buildSpringAirSearchUrl),
+  G5: Object.freeze({
+    buildSearchRoutes: getChinaExpressSearchRoutes,
+    buildSearchUrl({ plan, travelDate, airportRoute }) {
+      const { origin, destination } = getRouteCities(plan);
+      const route = airportRoute ?? airportRoutes(getCitySearchLocation(origin), getCitySearchLocation(destination))[0];
+      return buildChinaExpressSearchUrl(route, travelDate, origin.name, destination.name);
+    },
+    buildRouteSearchUrl({ origin, destination, travelDate, sourceUrl }) {
+      const routes = airportRoutes(origin, destination);
+      const sourceRoute = getChinaExpressSourceRoute(sourceUrl);
+      return buildChinaExpressSearchUrl(
+        routes.includes(sourceRoute) ? sourceRoute : routes[0],
+        travelDate,
+        origin.cityName,
+        destination.cityName,
+      );
     },
   }),
 });

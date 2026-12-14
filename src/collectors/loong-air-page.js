@@ -4,7 +4,7 @@
   const formSelector = ".menu_box_search .search_form_row";
   const citySuggestionRetryDelay = 4_000;
   const challengeFrames = 'iframe[src*="captcha" i], iframe[title*="captcha" i], iframe[title*="验证"]';
-  const antiFraudCodeMention = /(长龙航空不会以[^。！？]{0,100}向旅客索要银行卡号和)验证\s*码/g;
+  const antiFraudCodeMention = /((?:长龙航空不会以|谨防|防诈骗|反诈骗|诈骗提醒|切勿|不要|请勿)[^。！？\n]{0,100}?(?:索要|提供|透露|泄露|告知|银行卡号和))验证\s*码/g;
   const parser = globalThis.FlightPriceParser;
 
   const visible = (element) => Boolean(element?.getClientRects().length);
@@ -41,13 +41,23 @@
     }
   }
 
-  function getPageIssue(options) {
+  function getPageIssue(options = {}) {
+    const { includeNoFlights = true } = options;
     const text = document.body?.innerText ?? "";
     if (/人机验证|拖动滑块|拖动下方滑块|security verification/i.test(text) ||
         [...document.querySelectorAll(challengeFrames)].some(visible)) {
       return { reason: "human-verification" };
     }
-    return parser.detectPageIssue(text.replace(antiFraudCodeMention, "$1"), options);
+    const sanitizedText = text.replace(antiFraudCodeMention, "$1");
+    const issue = parser.detectPageIssue(sanitizedText, { ...options, includeNoFlights: false });
+    if (issue) return issue;
+    if (includeNoFlights && location.hash === resultsHash) {
+      const normalizedText = sanitizedText.replaceAll(/\s+/g, "");
+      if (/暂无航班|没有(?:符合条件|可预订)的航班|无航班|no\s*flights\s*found/i.test(normalizedText)) {
+        return { message: "该日期没有可展示的航班" };
+      }
+    }
+    return null;
   }
 
   function focusInput(input) {

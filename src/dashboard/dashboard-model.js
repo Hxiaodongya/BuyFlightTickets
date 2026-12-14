@@ -71,7 +71,7 @@ export function findNextCollection(plans, alarms, planId, now = Date.now()) {
   return next;
 }
 
-const airlineColors = { CA: "--dashboard-ca", CZ: "--dashboard-cz", GJ: "--dashboard-gj", "3U": "--dashboard-3u", MF: "--dashboard-mf", HU: "--dashboard-hu" };
+const airlineColors = { CA: "--dashboard-ca", CZ: "--dashboard-cz", MU: "--dashboard-mu", EU: "--dashboard-eu", GJ: "--dashboard-gj", "3U": "--dashboard-3u", MF: "--dashboard-mf", HU: "--dashboard-hu", DZ: "--dashboard-dz", GS: "--dashboard-gs", ZH: "--dashboard-zh", "9C": "--dashboard-9c", G5: "--dashboard-g5" };
 const fareFormatter = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
 
 export function airlineColor(code) {

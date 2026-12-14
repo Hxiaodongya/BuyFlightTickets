@@ -3,10 +3,18 @@
   const airline = {
     "www.airchina.com.cn": { code: "CA", name: "国航" },
     "b2c.csair.com": { code: "CZ", name: "南航" },
+    "www.ceair.com": { code: "MU", name: "东航" },
+    "www.cdal.com.cn": { code: "EU", name: "成都航空" },
     "www.loongair.cn": { code: "GJ", name: "长龙航空" },
     "flights.sichuanair.com": { code: "3U", name: "四川航空" },
     "www.xiamenair.com": { code: "MF", name: "厦门航空" },
     "new.hnair.com": { code: "HU", name: "海南航空" },
+    "www.donghaiair.cn": { code: "DZ", name: "东海航空" },
+    "donghaiair.cn": { code: "DZ", name: "东海航空" },
+    "www.tianjin-air.com": { code: "GS", name: "天津航空" },
+    "www.shenzhenair.com": { code: "ZH", name: "深圳航空" },
+    "flights.ch.com": { code: "9C", name: "春秋航空" },
+    "www.chinaexpressair.com": { code: "G5", name: "华夏航空" },
   }[location.hostname];
   if (!airline) return;
   const loongAir = airline.code === "GJ" ? globalThis.FlightTrackerLoongAir : null;
@@ -173,15 +181,198 @@
     const destination = document.querySelector("#quickSearchLocationOnewayDst_input_location");
     const dateInput = [...document.querySelectorAll("#searchForm input")]
       .find((input) => input.value === travelDate);
+    const pageText = String(document.body?.innerText ?? "").replaceAll(/\s+/g, "");
+    const routeMatchesText = plan?.originCityName && plan?.destinationCityName &&
+      pageText.includes(String(plan.originCityName).replaceAll(/\s+/g, "")) &&
+      pageText.includes(String(plan.destinationCityName).replaceAll(/\s+/g, ""));
+    const dateMatchesText = pageText.includes(travelDate) ||
+      pageText.includes(travelDate.replaceAll("-", "/"));
     return currentUrl.pathname === "/hainanair/ibe/air/searchResults.do" &&
-      origin?.value?.includes(plan?.originCityName ?? "\0") &&
-      destination?.value?.includes(plan?.destinationCityName ?? "\0") &&
-      Boolean(dateInput);
+      ((origin?.value?.includes(plan?.originCityName ?? "\0") &&
+        destination?.value?.includes(plan?.destinationCityName ?? "\0") &&
+        Boolean(dateInput)) || (routeMatchesText && dateMatchesText));
+  }
+
+  function isChengduAirLoading() {
+    const loading = document.querySelector?.("#loadingPage");
+    return Boolean(loading && loading.getClientRects().length > 0);
+  }
+
+  function isTianjinAirLoading() {
+    const spinner = document.querySelector?.(".mh-spin-nested-loading .mh-spin-spin");
+    return Boolean(spinner && spinner.getClientRects().length > 0);
+  }
+
+  function isChinaExpressLoading() {
+    const mask = document.querySelector?.(".el-loading-mask");
+    return Boolean(mask && mask.getClientRects().length > 0);
+  }
+
+  function matchesChinaExpressSearch(expectedUrl, travelDate) {
+    const currentUrl = new URL(location.href);
+    if (
+      currentUrl.origin !== expectedUrl.origin ||
+      currentUrl.pathname !== expectedUrl.pathname
+    ) {
+      return false;
+    }
+    const requiredParams = ["cityBegin", "cityEnd", "leaveDate", "singleOrNot"];
+    const matchesParams = requiredParams.every((name) => {
+      const expected = expectedUrl.searchParams.get(name);
+      return !expected || currentUrl.searchParams.get(name)?.toUpperCase() === expected.toUpperCase();
+    });
+    if (!matchesParams) return false;
+
+    const noFlight = document.querySelector?.(".noFlight");
+    if (noFlight && noFlight.getClientRects().length > 0) return true;
+
+    const formTime = document.querySelector?.(".form-time");
+    const visibleDate = String(formTime?.innerText ?? formTime?.textContent ?? "").match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0];
+    if (visibleDate && travelDate && visibleDate !== travelDate) return false;
+    return true;
+  }
+
+  function matchesTianjinAirSearch(expectedUrl, travelDate) {
+    const currentUrl = new URL(location.href);
+    if (
+      currentUrl.origin !== expectedUrl.origin ||
+      currentUrl.pathname.toLowerCase() !== expectedUrl.pathname.toLowerCase()
+    ) {
+      return false;
+    }
+    const emptyCalendar = document.querySelector?.(".low-price-calendar");
+    if (emptyCalendar && emptyCalendar.getClientRects().length > 0) return true;
+    const searchTime = document.querySelector?.(".search-info .search-time");
+    const dateText = String(searchTime?.innerText ?? searchTime?.textContent ?? "");
+    if (!dateText.trim()) return false;
+    return Boolean(travelDate) && dateText.includes(travelDate);
+  }
+
+  function matchesShenzhenAirSearch(expectedUrl, travelDate) {
+    const currentUrl = new URL(location.href);
+    if (
+      currentUrl.origin !== expectedUrl.origin ||
+      currentUrl.pathname !== expectedUrl.pathname
+    ) {
+      return false;
+    }
+
+    const expectedOrg = expectedUrl.searchParams.get("orgCityCode");
+    const expectedDst = expectedUrl.searchParams.get("dstCityCode");
+    const expectedDate = expectedUrl.searchParams.get("orgDate") || travelDate;
+    const expectedHcType = expectedUrl.searchParams.get("hcType");
+
+    const actualOrg = currentUrl.searchParams.get("orgCityCode");
+    const actualDst = currentUrl.searchParams.get("dstCityCode");
+    const actualDate = currentUrl.searchParams.get("orgDate");
+    const actualHcType = currentUrl.searchParams.get("hcType");
+
+    const orgInput = String(document.querySelector?.("#orgCityCode")?.value ?? "").trim().toUpperCase();
+    const dstInput = String(document.querySelector?.("#dstCityCode")?.value ?? "").trim().toUpperCase();
+    const dateInput = String(document.querySelector?.("#orgDate")?.value ?? "").trim();
+
+    if (actualOrg || actualDst || actualDate) {
+      if (
+        actualOrg?.toUpperCase() !== expectedOrg?.toUpperCase() ||
+        actualDst?.toUpperCase() !== expectedDst?.toUpperCase() ||
+        actualDate !== expectedDate ||
+        (expectedHcType && actualHcType && actualHcType.toUpperCase() !== expectedHcType.toUpperCase())
+      ) {
+        return false;
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dateInput) && dateInput !== expectedDate) {
+        return false;
+      }
+      return true;
+    }
+
+    return Boolean(
+      expectedOrg && expectedDst && expectedDate &&
+      orgInput === expectedOrg.toUpperCase() &&
+      dstInput === expectedDst.toUpperCase() &&
+      dateInput === expectedDate,
+    );
+  }
+
+  function matchesChengduAirSearch(expectedUrl, travelDate, plan) {
+    const currentUrl = new URL(location.href);
+    if (
+      currentUrl.origin !== "https://www.cdal.com.cn" ||
+      currentUrl.pathname !== "/stdair/searchResults/searchResultsOnewayTSDF" ||
+      expectedUrl.origin !== currentUrl.origin ||
+      expectedUrl.pathname !== currentUrl.pathname ||
+      !plan?.originCityName || !plan?.destinationCityName || !travelDate
+    ) {
+      return false;
+    }
+
+    const normalize = (value) => String(value ?? "").replaceAll(/\s+/g, "");
+    const expectedOrigin = normalize(plan.originCityName);
+    const expectedDestination = normalize(plan.destinationCityName);
+    const headerOrigin = normalize(document.querySelector?.("#DepartureCityName")?.innerText);
+    const headerDestination = normalize(document.querySelector?.("#ArrivalCityName")?.innerText);
+    const headerDate = normalize(document.querySelector?.("#date")?.innerText);
+    if (headerOrigin && headerDestination && headerDate) {
+      return headerOrigin.includes(expectedOrigin) &&
+        headerDestination.includes(expectedDestination) &&
+        (headerDate.includes(travelDate) || headerDate.includes(travelDate.replaceAll("-", "/")));
+    }
+
+    const summary = normalize(document.body?.innerText).slice(0, 1_200);
+    return summary.includes(expectedOrigin) &&
+      summary.includes(expectedDestination) &&
+      (summary.includes(travelDate) || summary.includes(travelDate.replaceAll("-", "/")));
+  }
+
+  function matchesChinaEasternSearch(expectedUrl, travelDate, plan) {
+    const currentUrl = new URL(location.href);
+    const matchesUrl = currentUrl.origin === expectedUrl.origin &&
+      currentUrl.pathname === expectedUrl.pathname &&
+      [...expectedUrl.searchParams].every(([name, value]) => currentUrl.searchParams.get(name) === value);
+    if (!matchesUrl || !plan?.originCityName || !plan?.destinationCityName || !travelDate) return false;
+
+    const summary = document.querySelector(".one-and-round-info-box");
+    const normalizedText = (value) => String(value ?? "").replaceAll(/\s+/g, "");
+    const origin = normalizedText(summary?.querySelector(".flight-line-dept")?.innerText);
+    const destination = normalizedText(summary?.querySelector(".flight-line-arr")?.innerText);
+    const dateText = normalizedText(summary?.querySelector(".date-dept")?.innerText);
+    if (origin !== normalizedText(plan.originCityName) ||
+        destination !== normalizedText(plan.destinationCityName)) return false;
+
+    const chineseDate = dateText.match(/(\d{4})年(\d{1,2})月(\d{1,2})日/);
+    const visibleDate = dateText.match(/\d{4}-\d{2}-\d{2}/)?.[0] ??
+      (chineseDate
+        ? `${chineseDate[1]}-${chineseDate[2].padStart(2, "0")}-${chineseDate[3].padStart(2, "0")}`
+        : "");
+    return visibleDate === travelDate;
+  }
+
+  function matchesSpringAirSearch(expectedUrl, travelDate) {
+    const currentUrl = new URL(location.href);
+    if (
+      currentUrl.origin !== expectedUrl.origin ||
+      currentUrl.pathname.toLowerCase() !== expectedUrl.pathname.toLowerCase() ||
+      currentUrl.searchParams.get("FDate") !== expectedUrl.searchParams.get("FDate")
+    ) {
+      return false;
+    }
+    const emptyState = document.querySelector?.(".no-flights-result");
+    if (emptyState && emptyState.getClientRects().length > 0) return true;
+    const currentTab = document.querySelector?.(".flight-date .J-date-picker li.current");
+    const activeDate = currentTab?.getAttribute?.("data-date");
+    if (activeDate) return Boolean(travelDate) && activeDate === travelDate;
+    return Boolean(document.querySelector?.(".flight-row .flight-block"));
   }
 
   function matchesSearch(expectedUrl, travelDate, plan) {
     if (loongAir) return loongAir.matchesResult(expectedUrl);
     if (airline.code === "HU") return matchesHainanSearch(travelDate, plan);
+    if (airline.code === "EU") return matchesChengduAirSearch(expectedUrl, travelDate, plan);
+    if (airline.code === "MU") return matchesChinaEasternSearch(expectedUrl, travelDate, plan);
+    if (airline.code === "GS") return matchesTianjinAirSearch(expectedUrl, travelDate);
+    if (airline.code === "ZH") return matchesShenzhenAirSearch(expectedUrl, travelDate);
+    if (airline.code === "9C") return matchesSpringAirSearch(expectedUrl, travelDate);
+    if (airline.code === "G5") return matchesChinaExpressSearch(expectedUrl, travelDate);
     const currentUrl = new URL(location.href);
     const matchesUrl = currentUrl.origin === expectedUrl.origin &&
       currentUrl.pathname === expectedUrl.pathname &&
@@ -193,6 +384,23 @@
   }
 
   function detectCurrentPageIssue(options) {
+    if (airline.code === "DZ" && /(?:会话已过期|请先登录|请重新登录)/.test(document.body?.innerText ?? "")) {
+      return { reason: "login-required" };
+    }
+    if (
+      airline.code === "G5" &&
+      (new URL(location.href).pathname.startsWith("/b2cweb/login") ||
+        /(?:暂未登录|token已经过期|会员密码登录|手机快速登录)/.test(document.body?.innerText ?? ""))
+    ) {
+      return { reason: "login-required" };
+    }
+    if (airline.code === "9C") {
+      const sanitized = String(document.body?.innerText ?? "").replace(
+        /((?:防电信诈骗|防诈骗|反诈骗|诈骗提醒|谨防|切勿|不要|请勿)[^。！？\n]{0,120}?(?:索要|提供|透露|泄露|告知|银行卡号和))验证\s*码/g,
+        "$1",
+      );
+      return parser.detectPageIssue(sanitized, options);
+    }
     return loongAir
       ? loongAir.getPageIssue(options)
       : parser.detectPageIssue(document.body?.innerText, options);
@@ -216,7 +424,11 @@
     let sending = false;
     const timer = setInterval(async () => {
       if (sending) return;
-      if (!matchesSearch(expectedUrl, request.travelDate, request.plan) || loongAir?.isLoading() || detectCurrentPageIssue()) {
+      if (!matchesSearch(expectedUrl, request.travelDate, request.plan) ||
+          loongAir?.isLoading() ||
+          (airline.code === "GS" && isTianjinAirLoading()) ||
+          (airline.code === "G5" && isChinaExpressLoading()) ||
+          detectCurrentPageIssue()) {
         signature = null;
         return;
       }
@@ -284,12 +496,17 @@
 
     while (true) {
       const pageIssue = detectCurrentPageIssue({ includeNoFlights: false });
-      if (pageIssue?.reason === "human-verification") return { pauseReason: pageIssue.reason };
+      if (pageIssue?.reason === "human-verification" || pageIssue?.reason === "login-required") {
+        return { pauseReason: pageIssue.reason };
+      }
       if (pageIssue) throw new Error(pageIssue.message);
       if (!matchesSearch(expectedUrl, travelDate, plan)) {
-        if (airline.code === "HU") {
+        if (["HU", "MU", "EU", "GS", "9C", "G5"].includes(airline.code)) {
           searchMismatchSince ??= Date.now();
-          if (Date.now() - searchMismatchSince < 15_000) {
+          if (((airline.code === "EU" && isChengduAirLoading()) ||
+              (airline.code === "GS" && isTianjinAirLoading()) ||
+              (airline.code === "G5" && isChinaExpressLoading())) && Date.now() < deadline ||
+              Date.now() - searchMismatchSince < 15_000) {
             await new Promise((resolve) => setTimeout(resolve, 250));
             continue;
           }
@@ -304,7 +521,12 @@
 
       const collection = readResults(travelDate);
       const isLoongAirLoading = loongAir?.isLoading();
-      latestRows = isLoongAirLoading ? [] : collection.rows;
+      const isChengduLoading = airline.code === "EU" && isChengduAirLoading();
+      const isTianjinLoading = airline.code === "GS" && isTianjinAirLoading();
+      const isChinaExpressLoadingNow = airline.code === "G5" && isChinaExpressLoading();
+      latestRows = isLoongAirLoading || isChengduLoading || isTianjinLoading || isChinaExpressLoadingNow
+        ? []
+        : collection.rows;
       const notice = airline.code === "CA" && latestRows.length > 0
         ? null
         : airline.code === "CA"
@@ -375,6 +597,15 @@
         if (isLoongAirLoading) {
           throw makeCollectionError("长龙航空官网航班列表仍在加载，未保存价格", latestDiagnostics);
         }
+        if (isChengduLoading) {
+          throw makeCollectionError("成都航空官网航班列表仍在加载，未保存价格", latestDiagnostics);
+        }
+        if (isTianjinLoading) {
+          throw makeCollectionError("天津航空官网航班列表仍在加载，未保存价格", latestDiagnostics);
+        }
+        if (isChinaExpressLoadingNow) {
+          throw makeCollectionError("华夏航空官网航班列表仍在加载，未保存价格", latestDiagnostics);
+        }
         const message = waitingForNotice
           ? airline.code === "CA"
             ? "国航官网提示未关闭，未保存价格"
@@ -394,7 +625,31 @@
     }
   }
 
+  async function checkChengduAirResultPage(request) {
+    const expectedUrl = new URL(request.resultUrl);
+    const deadline = Date.now() + 15_000;
+    while (true) {
+      const issue = detectCurrentPageIssue({ includeNoFlights: false });
+      if (issue?.reason) return { pauseReason: issue.reason };
+      if (issue) return { error: issue.message };
+      if (!isChengduAirLoading() && matchesSearch(expectedUrl, request.travelDate, request.plan)) {
+        return { submitted: true };
+      }
+      if (Date.now() >= deadline) {
+        return { error: "成都航空未进入指定航线和日期的查询结果" };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request?.type === "CHECK_CHENGDU_AIR_RESULT" && airline.code === "EU") {
+      checkChengduAirResultPage(request).then(
+        sendResponse,
+        (error) => sendResponse({ error: error.message }),
+      );
+      return true;
+    }
     if (request?.type === "CHECK_SICHUAN_AIR_RESULT" && airline.code === "3U") {
       const issue = detectCurrentPageIssue({ includeNoFlights: false });
       if (issue?.reason) sendResponse({ pauseReason: issue.reason });

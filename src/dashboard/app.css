@@ -11,10 +11,17 @@
   --tracker-radius: 14px;
   --dashboard-ca: #bd4349;
   --dashboard-cz: #285ebd;
+  --dashboard-mu: #334d82;
+  --dashboard-eu: #aa4f23;
   --dashboard-gj: #087c75;
   --dashboard-3u: #7853ac;
   --dashboard-mf: #d07824;
   --dashboard-hu: #b4446c;
+  --dashboard-dz: #4b6b8a;
+  --dashboard-gs: #3b7a3e;
+  --dashboard-zh: #0e7490;
+  --dashboard-9c: #059669;
+  --dashboard-g5: #a16207;
   --dashboard-stroke: rgba(15, 23, 42, 0.07);
   --dashboard-shadow: 0 2px 8px rgba(15, 23, 42, 0.035);
   --dashboard-gutter: clamp(12px, 2.5vw, 24px);

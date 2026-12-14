@@ -75,6 +75,7 @@
                     <span v-if="row.listedFareCny === lowestPrice" class="quote-lowest-badge">最低</span>
                   </div>
                   <span class="quote-detail">{{ row.airlineName || row.airlineCode }}</span>
+                  <span v-if="row.fareProduct" class="quote-detail">{{ row.fareProduct }}</span>
                 </div>
               </div>
             </td>
@@ -131,7 +132,7 @@ const priceOrder = ref("ascending");
 const captureDate = ref("today");
 const openingQuoteId = ref(null);
 const tableScroll = ref(null);
-const formQuoteMessages = { GJ: "OPEN_LOONG_AIR_QUOTE", "3U": "OPEN_SICHUAN_AIR_QUOTE", HU: "OPEN_HAINAN_AIR_QUOTE" };
+const formQuoteMessages = { GJ: "OPEN_LOONG_AIR_QUOTE", "3U": "OPEN_SICHUAN_AIR_QUOTE", HU: "OPEN_HAINAN_AIR_QUOTE", EU: "OPEN_CHENGDU_AIR_QUOTE", DZ: "OPEN_DONGHAI_AIR_QUOTE" };
 const highlightedIds = computed(() => new Set(props.selection?.observationIds));
 const view = computed(() => getQuoteTableView(props.observations, {
   captureDate: props.selection ? props.selection.captureDate ?? "all" : captureDate.value,

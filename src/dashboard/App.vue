@@ -98,6 +98,13 @@
         :closable="true"
         @close="errorMessage = ''"
       />
+      <el-alert
+        title="采集提示"
+        description="首次采集时，部分航空公司可能需要先登录账号才能获取票价列表。若某家航空采集失败，请先登录对应航空公司账号；如页面弹出验证，请手动点击并完成验证后再重试。"
+        type="warning"
+        show-icon
+        :closable="false"
+      />
       <VerificationPanel
         v-if="isPaused"
         :key="`${currentRun.id}:${currentRun.manualVerification.taskIndex}`"

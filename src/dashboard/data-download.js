@@ -26,9 +26,9 @@ function csvCell(value) {
 }
 
 export function formatQuoteCsv(rows) {
-  const headers = ["出发城市", "到达城市", "航司", "航班号", "起飞日期与时间", "到达日期与时间", "是否经停", "总用时", "采集日期", "价格（CNY，未含税费）"];
+  const headers = ["出发城市", "到达城市", "航司", "航班号", "舱位产品", "起飞日期与时间", "到达日期与时间", "是否经停", "总用时", "采集日期", "价格（CNY，未含税费）"];
   const lines = rows.map((row) => [
-    ...quoteRoute(row), row.airlineName || row.airlineCode, row.flightNo,
+    ...quoteRoute(row), row.airlineName || row.airlineCode, row.flightNo, row.fareProduct || "",
     [row.travelDate, row.departureTime].filter(Boolean).join(" "),
     [row.arrivalDate, row.arrivalTime].filter(Boolean).join(" "),
     formatStopover(row), formatDuration(row.durationMinutes), row.captureDate, row.listedFareCny,
